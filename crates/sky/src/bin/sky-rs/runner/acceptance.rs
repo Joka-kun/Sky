@@ -95,10 +95,11 @@ impl Run<'_> {
             if checks_exceeded.is_empty() {
                 status = Some("INCOMPLETE_SUBMISSION");
                 if error.is_none() {
-                    error = Some(
-                        "INCOMPLETE_SUBMISSION: worker did not complete all acceptance checks"
-                            .into(),
-                    );
+                    error = Some(if failed_submission_tool(response) {
+                        "INCOMPLETE_SUBMISSION: a tool failed in the last submission turn. Resolve the failure and retry code_verify with complete:true.".into()
+                    } else {
+                        "INCOMPLETE_SUBMISSION: no successful final verification was recorded. Resolve any remaining issues and retry code_verify with complete:true.".into()
+                    });
                 }
             } else {
                 error = Some("CHECK_TIMEOUT".into());
@@ -116,6 +117,44 @@ impl Run<'_> {
         }
     }
 }
+
+pub(super) fn failed_submission_tool(response: &JsonValue) -> bool {
+    let turns = response
+        .get("turns")
+        .and_then(JsonValue::as_array)
+        .into_iter()
+        .flatten();
+    for turn in turns.rev() {
+        let calls = turn.get("tool_calls").and_then(JsonValue::as_array);
+        let results = turn.get("tool_results").and_then(JsonValue::as_array);
+        let (Some(calls), Some(results)) = (calls, results) else {
+            continue;
+        };
+        if calls.len() != results.len() {
+            continue;
+        }
+        if let Some(verify_index) = calls.iter().rposition(|call| {
+            call.get("name").and_then(JsonValue::as_str) == Some("code_verify")
+                && call
+                    .get("arguments")
+                    .and_then(|arguments| arguments.get("complete"))
+                    == Some(&JsonValue::Bool(true))
+        }) {
+            return calls[..verify_index]
+                .iter()
+                .zip(&results[..verify_index])
+                .any(|(call, result)| {
+                    call.get("id")
+                        .and_then(JsonValue::as_str)
+                        .zip(result.get("id").and_then(JsonValue::as_str))
+                        .is_some_and(|(call_id, result_id)| call_id == result_id)
+                        && result.get("ok") == Some(&JsonValue::Bool(false))
+                });
+        }
+    }
+    false
+}
+
 fn json_truthy(value: &JsonValue) -> bool {
     match value {
         JsonValue::Null => false,

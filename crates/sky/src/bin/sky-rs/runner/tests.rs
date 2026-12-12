@@ -314,6 +314,44 @@ fn verification_response(checks: &str) -> JsonValue {
 }
 
 #[test]
+fn submission_failure_requires_a_matched_failure_before_the_latest_complete_verify() {
+    let mixed = util::parse_json(
+        r#"{"turns":[{"tool_calls":[
+            {"id":"edit","name":"code_change"},
+            {"id":"verify","name":"code_verify","arguments":{"complete":true}}
+        ],"tool_results":[
+            {"id":"edit","ok":false},
+            {"id":"verify","ok":true}
+        ]}]}"#,
+    )
+    .unwrap();
+    assert!(failed_submission_tool(&mixed));
+
+    let later_clean_verify = util::parse_json(
+        r#"{"turns":[
+            {"tool_calls":[{"id":"edit","name":"code_change"},{"id":"verify1","name":"code_verify","arguments":{"complete":true}}],
+             "tool_results":[{"id":"edit","ok":false},{"id":"verify1","ok":true}]},
+            {"tool_calls":[{"id":"verify2","name":"code_verify","arguments":{"complete":true}}],
+             "tool_results":[{"id":"verify2","ok":true}]}
+        ]}"#,
+    )
+    .unwrap();
+    assert!(!failed_submission_tool(&later_clean_verify));
+
+    let mismatched_ids = util::parse_json(
+        r#"{"turns":[{"tool_calls":[
+            {"id":"edit","name":"code_change"},
+            {"id":"verify","name":"code_verify","arguments":{"complete":true}}
+        ],"tool_results":[
+            {"id":"other","ok":false},
+            {"id":"verify","ok":true}
+        ]}]}"#,
+    )
+    .unwrap();
+    assert!(!failed_submission_tool(&mismatched_ids));
+}
+
+#[test]
 fn acceptance_validation_requires_a_complete_passing_final_verify() {
     let ids = vec!["acceptance".to_string()];
     let valid = verification_response(r#"[{"id":"acceptance","passed":true,"revision":"rev"}]"#);

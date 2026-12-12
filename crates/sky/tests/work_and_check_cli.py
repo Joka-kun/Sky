@@ -95,6 +95,30 @@ def exercise(binary, root, provider):
     assert plain["error_code"] == "INCOMPLETE_SUBMISSION" and provider.script == [verify]
     print("work recovered once, bounded repeated stops, preserved plain run behavior", flush=True)
 
+    original = (project / "answer.md").read_bytes()
+    digest = hashlib.sha256(original).hexdigest()
+    provider.script = [
+        ("read", {"path": "answer.md"}),
+        ("edit", {"action": "batch_replace", "path": "answer.md",
+                   "edits": [{"old": "MISSING", "new": "X"}], "complete": True}),
+        ("read", {"path": "answer.md"}),
+        progress,
+    ]
+    rejected = cli(*run, "--task", "Update answer.md", "--write", "answer.md", "--apply",
+                   "--check", f"sky-file-check sha256 answer.md {digest}", expected=1)
+    worker = json.loads((Path(rejected["artifacts"]) / "stdout.json").read_text())
+    results = worker["turns"][1]["tool_results"]
+    assert len(results) == 2, results
+    edit, verification = results
+    assert not edit["ok"] and edit["code"] == "PATCH_NOT_UNIQUE", edit
+    assert verification["ok"] and verification["checks"][0]["passed"], verification
+    assert rejected["error_code"] == "INCOMPLETE_SUBMISSION"
+    assert "a tool failed in the last submission turn" in rejected["error"]
+    assert not rejected["submitted"] and not rejected["applied"]
+    assert (project / "answer.md").read_bytes() == original
+    assert not provider.script
+    print("failed edit with passing fused verification remains unapplied", flush=True)
+
     for size in (12000, 12001):
         provider.script = [verify]
         check = f'''python3 -I -B -c "print('x'*{size - 1})"'''
