@@ -157,6 +157,8 @@ Per-run receipts include reported cache writes and their 30-minute and 12-hour b
 
 ### Delegate a task through MCP
 
+Codex registration also sets a 120-second default for Code Mode `exec` calls when the target profile enables `code_mode` or `code_mode_only` and has no explicit wait. This affects all Code Mode cells in that profile. It does not enable Code Mode. Explicit cell directives still win. The setting is read by a new Codex process, including an inner app-server that loads this profile. An independent client with its own configuration controls its own timer. Uninstall removes an unchanged Sky-managed default.
+
 After `doctor` succeeds, run `agent-config --codex` and open your project in a new Codex session. For another stdio MCP client, run `agent-config` and copy the returned `mcp.command`, `mcp.args` and applicable environment and timeout settings. This shared registration serves the project named in each request.
 
 The following example shows the **arguments** for the `sky_delegate` tool. Replace the project path with an absolute path on the machine running Sky. The example assumes both named Python files already exist at the project root and the check engine provides Python 3.

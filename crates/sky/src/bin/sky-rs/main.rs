@@ -606,6 +606,8 @@ Clear this installation's ChatGPT session and attempt remote revocation.
 Print MCP settings for this installation. --client prints a native configuration fragment
 for pi, omp, hermes, dsh, opencode or command-code. --codex also installs them in the
 current Codex profile when the existing configuration can be updated safely.
+For enabled Code Mode, registrations default unset exec waits to 120s profile-wide.
+Explicit waits take precedence. Restart the client to load changes.
 "#
         }
         "agent-init" => {
