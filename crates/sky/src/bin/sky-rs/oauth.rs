@@ -121,14 +121,14 @@ fn post_form(url: &net::Url, fields: &[(&str, &str)]) -> Result<JsonValue, Token
     document("POST", url, &headers, &body)
 }
 
-fn now() -> Result<u64, String> {
+pub(super) fn now() -> Result<u64, String> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|v| v.as_secs())
         .map_err(|_| "Invalid clock".into())
 }
 
-fn random() -> Result<String, String> {
+pub(super) fn random() -> Result<String, String> {
     let mut bytes = [0; 48];
     sky::secutil::fill_random(&mut bytes).map_err(|_| "Secure randomness unavailable")?;
     Ok(sky::b64::encode_url_safe(&bytes))
@@ -299,7 +299,9 @@ fn callback(socket: &mut TcpStream, host: &str, state: &str) -> Option<BTreeMap<
     let pairs = net::query_fields(query, 20).ok()?;
     let mut fields = BTreeMap::new();
     for (name, value) in pairs {
-        fields.insert(name, value);
+        if fields.insert(name, value).is_some() {
+            return None;
+        }
     }
     if !sky::secutil::ct_eq(fields.get("state")?.as_bytes(), state.as_bytes())
         || !(fields.contains_key("code") || fields.contains_key("error"))
@@ -311,6 +313,76 @@ fn callback(socket: &mut TcpStream, host: &str, state: &str) -> Option<BTreeMap<
 }
 
 pub fn login(base: &Path, change: bool) -> Result<(), String> {
+    login_mode(base, change, false)
+}
+
+pub(super) fn listen() -> Result<(TcpListener, String), String> {
+    let listener =
+        TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|_| "Cannot bind sign-in callback")?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|_| "Cannot configure sign-in callback")?;
+    let host = listener
+        .local_addr()
+        .map_err(|_| "Missing callback address")?
+        .to_string();
+    Ok((listener, host))
+}
+
+pub(super) fn authorize(
+    listener: TcpListener,
+    host: &str,
+    url: &str,
+    state: &str,
+    headless: bool,
+) -> Result<BTreeMap<String, String>, String> {
+    if headless {
+        let port = listener
+            .local_addr()
+            .map_err(|_| "Missing callback address")?
+            .port();
+        eprintln!(
+            "On your desktop, first forward the callback if Sky runs remotely:\nssh -N -o ExitOnForwardFailure=yes -L {host}:{host} YOUR_SSH_HOST\nOpen this private URL within 180 seconds (loopback port {port}):\n{url}"
+        );
+    } else {
+        eprintln!("Continue in your browser.");
+        open_browser(url)?;
+    }
+    let deadline = Instant::now() + Duration::from_secs(180);
+    let fields = loop {
+        if Instant::now() >= deadline {
+            return Err("OAuth sign-in timed out".into());
+        }
+        match listener.accept() {
+            Ok((mut socket, _)) => {
+                if socket.set_nonblocking(false).is_err()
+                    || socket
+                        .set_read_timeout(Some(Duration::from_secs(3)))
+                        .is_err()
+                    || socket
+                        .set_write_timeout(Some(Duration::from_secs(3)))
+                        .is_err()
+                {
+                    continue;
+                }
+                let _ = socket.set_write_timeout(Some(Duration::from_secs(3)));
+                if let Some(fields) = callback(&mut socket, host, state) {
+                    break fields;
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(_) => return Err("Callback listener failed".into()),
+        }
+    };
+    if fields.contains_key("error") {
+        return Err("OAuth sign-in was declined".into());
+    }
+    Ok(fields)
+}
+
+pub fn login_mode(base: &Path, change: bool, headless: bool) -> Result<(), String> {
     let session = Session::open(base)?;
     let mut current = session.load()?;
     if change {
@@ -325,15 +397,7 @@ pub fn login(base: &Path, change: bool) -> Result<(), String> {
     let (state, nonce, verifier) = (random()?, random()?, random()?);
     let challenge =
         sky::b64::encode_url_safe(digest::digest(&digest::SHA256, verifier.as_bytes()).as_ref());
-    let listener =
-        TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|_| "Cannot bind sign-in callback")?;
-    listener
-        .set_nonblocking(true)
-        .map_err(|_| "Cannot configure sign-in callback")?;
-    let host = listener
-        .local_addr()
-        .map_err(|_| "Missing callback address")?
-        .to_string();
+    let (listener, host) = listen()?;
     let redirect = format!("http://{host}/auth/callback");
     let saved_id = current
         .get("client_id")
@@ -362,40 +426,8 @@ pub fn login(base: &Path, change: bool) -> Result<(), String> {
     }
     let query =
         String::from_utf8(net::form_encode(&pairs)).map_err(|_| "Invalid authorize query")?;
-    let authorize = format!("{ISSUER}/api/accounts/authorize?{query}");
-    eprintln!("Continue with ChatGPT in your browser.");
-    open_browser(&authorize)?;
-    let deadline = Instant::now() + Duration::from_secs(180);
-    let fields = loop {
-        if Instant::now() >= deadline {
-            return Err("ChatGPT sign-in timed out".into());
-        }
-        match listener.accept() {
-            Ok((mut socket, _)) => {
-                if socket.set_nonblocking(false).is_err()
-                    || socket
-                        .set_read_timeout(Some(Duration::from_secs(3)))
-                        .is_err()
-                    || socket
-                        .set_write_timeout(Some(Duration::from_secs(3)))
-                        .is_err()
-                {
-                    continue;
-                }
-                let _ = socket.set_write_timeout(Some(Duration::from_secs(3)));
-                if let Some(fields) = callback(&mut socket, &host, &state) {
-                    break fields;
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            Err(_) => return Err("Callback listener failed".into()),
-        }
-    };
-    if fields.contains_key("error") {
-        return Err("ChatGPT sign-in was declined".into());
-    }
+    let url = format!("{ISSUER}/api/accounts/authorize?{query}");
+    let fields = authorize(listener, &host, &url, &state, headless)?;
     let id = fields
         .get("client_id")
         .map(String::as_str)

@@ -514,12 +514,7 @@ fn existing_verify(base: &Path, project: &Path) -> Result<VerifiedConnection, St
     let path = base.join("policies").join(format!("{sha}.json"));
     let exe = super::install::installed_executable(base)?;
     let cfg = config::load(base)?;
-    let registration = agent::registration(
-        &path,
-        sha,
-        &exe,
-        if cfg.chatgpt { "" } else { &cfg.api_key_env },
-    )?;
+    let registration = agent::registration(&path, sha, &exe, &cfg.client_env())?;
     let codex = inspected
         .get("codex")
         .and_then(JsonValue::as_bool)
@@ -887,12 +882,7 @@ fn connect_policy(base: &Path, opts: &Opts) -> Result<JsonValue, String> {
         return Err("Policy belongs to another installation".into());
     }
     let cfg = config::load(install_path)?;
-    let mut registration = agent::registration(
-        &path,
-        sha,
-        &exe,
-        if cfg.chatgpt { "" } else { &cfg.api_key_env },
-    )?;
+    let mut registration = agent::registration(&path, sha, &exe, &cfg.client_env())?;
     let project = PathBuf::from(util::require_str(&policy, "project")?);
     verify_registration(install_path, &project, &registration, &policy)?;
     util::set_field(

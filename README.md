@@ -6,6 +6,12 @@ Sky is an experimental execution layer for AI coding agents. A parent delegates 
 
 Sky targets **50–99% fewer tokens** on tasks where a worker can complete a bounded change with a small context. In the 4.8.9 Linux study, Sky used **30.9% fewer input and output tokens than clean Codex** and **78.5% fewer than the personal Codex profile**. The upper target of 99% remains unverified in this study.
 
+## Sky 5.0 alpha · development branch
+
+[SSH and sign-in guide (RU)](docs/SKY-5-REMOTE.ru.md) · Build this branch and install it in a separate directory. A Mac controller can delegate to named Linux runners over SSH. Each target pins a scoped policy, check engine and review-only candidate. Keep model access on the controller or configure the server independently.
+
+The alpha adds browser sign-in over a forwarded loopback port for ChatGPT and Google Cloud Vertex AI, and named gateway profiles for OmniRoute and Oh My Pi. These features require the alpha binaries on both ends. The instructions below cover the published beta.
+
 ## Install Sky Beta 4.9.2
 
 1. Download the native archive for **macOS Apple Silicon**, **Windows x64** or **Linux x64** and the accompanying `SHA256SUMS` from the public GitHub release. Verify the archive, extract it and install `sky-rs` into a new directory. [Release downloads](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.4.9.2) · [Пошаговая установка](docs/QUICKSTART.ru.md)

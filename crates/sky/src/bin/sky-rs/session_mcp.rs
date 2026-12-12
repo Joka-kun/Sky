@@ -27,7 +27,7 @@ const GUIDE: &str = concat!(
 use sky::mcp_server::rpc::{Frame, MAX_MESSAGE_BYTES as MAX_RPC};
 use sky::mcp_server::rpc::{error_response, parse_frame, read_frame, result_response};
 
-fn read(reader: &mut impl BufRead, max: usize) -> Result<Option<JsonValue>, String> {
+pub(super) fn read(reader: &mut impl BufRead, max: usize) -> Result<Option<JsonValue>, String> {
     let mut buf = Vec::new();
     reader
         .take(max as u64 + 1)
@@ -45,14 +45,14 @@ fn read(reader: &mut impl BufRead, max: usize) -> Result<Option<JsonValue>, Stri
         .map_err(|_| "Invalid MCP JSON".into())
 }
 
-fn write_response(response: &JsonValue) -> Result<(), ()> {
+pub(super) fn write_response(response: &JsonValue) -> Result<(), ()> {
     let mut out = io::stdout().lock();
     writeln!(out, "{}", json::stringify(response))
         .and_then(|_| out.flush())
         .map_err(|_| ())
 }
 
-struct Connection {
+pub(super) struct Connection {
     child: Child,
     stdin: Option<ChildStdin>,
     reader: BufReader<ChildStdout>,
@@ -60,7 +60,18 @@ struct Connection {
 }
 impl Connection {
     fn start(reg: &sky::json::JsonValue) -> Result<Self, String> {
-        let mut child = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+        Self::start_with(reg, None)
+    }
+    pub(super) fn start_with(
+        reg: &JsonValue,
+        relay: Option<&super::provider::Bridge>,
+    ) -> Result<Self, String> {
+        let mut cmd = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+        if let Some(bridge) = relay {
+            cmd.env("SKY_CONTROLLER_PORT", bridge.port.to_string())
+                .env("SKY_CONTROLLER_TOKEN", &bridge.token);
+        }
+        let mut child = cmd
             .args([
                 "serve",
                 "--standalone",
@@ -108,7 +119,7 @@ impl Connection {
             .cloned()
             .ok_or_else(|| "Invalid worker response".to_string())
     }
-    fn tool(&mut self, name: &str, args: JsonValue) -> Result<JsonValue, String> {
+    pub(super) fn tool(&mut self, name: &str, args: JsonValue) -> Result<JsonValue, String> {
         let msg = self.rpc(
             "tools/call",
             util::obj(vec![("name", util::s(name)), ("arguments", args)]),
@@ -526,7 +537,7 @@ impl Job {
 fn send(id: &JsonValue, result: JsonValue) {
     let _ = write_response(&result_response(id.clone(), result));
 }
-fn content(result: Result<JsonValue, String>, compact_receipt: bool) -> JsonValue {
+pub(super) fn content(result: Result<JsonValue, String>, compact_receipt: bool) -> JsonValue {
     let text = match result {
         Ok(v) => {
             use sky::mcp_server::ReplyView;
@@ -550,7 +561,7 @@ fn content(result: Result<JsonValue, String>, compact_receipt: bool) -> JsonValu
         ("isError", JsonValue::Bool(true)),
     ])
 }
-fn terminal(result: &JsonValue) -> bool {
+pub(super) fn terminal(result: &JsonValue) -> bool {
     matches!(
         result.get("state").and_then(JsonValue::as_str),
         Some("SUCCEEDED" | "FAILED" | "CANCELLED" | "INTERRUPTED")

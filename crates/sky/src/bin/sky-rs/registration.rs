@@ -158,11 +158,7 @@ pub fn policy_entry(
             "--policy-sha256".into(),
             policy_sha256.into(),
         ],
-        env_vars: if cfg.chatgpt {
-            Vec::new()
-        } else {
-            vec![cfg.api_key_env]
-        },
+        env_vars: cfg.client_env(),
         startup_timeout_sec: 20,
         tool_timeout_sec: sky::mcp_server::TERMINAL_TOOL_TIMEOUT_SECONDS as i64,
         enabled_tools: None,
@@ -172,14 +168,7 @@ pub fn policy_entry(
 pub fn entry(base: &Path) -> Result<Registration, String> {
     let cfg = config::load(base)?;
     install::verify(base)?;
-    session_entry(
-        base,
-        if cfg.chatgpt {
-            Vec::new()
-        } else {
-            vec![cfg.api_key_env]
-        },
-    )
+    session_entry(base, cfg.client_env())
 }
 
 fn session_entry(base: &Path, env_vars: Vec<String>) -> Result<Registration, String> {

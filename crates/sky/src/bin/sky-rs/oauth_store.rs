@@ -182,6 +182,21 @@ impl Session {
         result
     }
 
+    pub fn profiles(&self) -> Result<JsonValue, String> {
+        match self.read("profiles.json")? {
+            None => Ok(JsonValue::Object(vec![])),
+            Some(data) => match json::parse_control(
+                std::str::from_utf8(&data).map_err(|_| "Invalid profile store")?,
+            ) {
+                Ok(v @ JsonValue::Object(_)) => Ok(v),
+                _ => Err("Invalid profile store".into()),
+            },
+        }
+    }
+    pub fn save_profiles(&self, profiles: &JsonValue) -> Result<(), String> {
+        self.write("profiles.json", json::stringify(profiles).as_bytes())
+    }
+
     pub fn load(&self) -> Result<JsonValue, String> {
         match self.read("chatgpt.json")? {
             Some(data) => {

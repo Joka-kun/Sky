@@ -15,14 +15,15 @@ use std::time::{Duration, Instant};
 
 use sky::json::JsonValue;
 
-use super::engine;
 use super::provider::{self, Bridge};
 use super::util::{self, n, obj, opt_s, s};
 use super::{Opts, VERSION};
+use super::{accounts, engine, google};
 
 #[derive(Debug, Clone)]
 pub struct ConfigFile {
     pub provider_name: String,
+    pub accounts: Vec<String>,
     pub chatgpt: bool,
     pub(super) turn_seconds: u64,
     pub base_url: String,
@@ -35,7 +36,38 @@ pub struct ConfigFile {
 }
 
 impl ConfigFile {
+    pub fn client_env(&self) -> Vec<String> {
+        match self.provider_name.as_str() {
+            "google" => vec![
+                "SKY_GOOGLE_CLIENT_ID".into(),
+                "SKY_GOOGLE_CLIENT_SECRET".into(),
+            ],
+            "controller" | "chatgpt" => vec![],
+            _ if !self.accounts.is_empty() => vec![],
+            _ => vec![self.api_key_env.clone()],
+        }
+    }
+
     fn validate(&self) -> Result<(), String> {
+        if self.provider_name == "google" {
+            google::validate(&self.base_url)?
+        }
+        if !self.accounts.is_empty() {
+            accounts::gateway(&self.provider_name)?;
+            if self.accounts.len() > 32
+                || self
+                    .accounts
+                    .iter()
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len()
+                    != self.accounts.len()
+            {
+                return Err("Use up to 32 distinct gateway profiles".into());
+            }
+            for a in &self.accounts {
+                accounts::name(a)?;
+            }
+        }
         let mut worker = self.clone();
         if self.provider_name != "gateway" || self.base_url.starts_with("https://") {
             provider::endpoint(&self.base_url)?;
@@ -57,6 +89,28 @@ impl ConfigFile {
     pub fn worker_route(&self, base: &Path) -> Result<(Self, Option<Bridge>), String> {
         let bridge = if self.chatgpt {
             Bridge::chatgpt(base.to_owned(), &self.model, self.turn_seconds)?
+        } else if self.provider_name == "google" {
+            google::validate(&self.base_url)?;
+            Bridge::with_secret(&self.base_url, &self.model, google::token(base)?, "google")?
+        } else if self.provider_name == "controller" {
+            let port = std::env::var("SKY_CONTROLLER_PORT")
+                .ok()
+                .and_then(|v| v.parse::<u16>().ok())
+                .filter(|v| *v != 0)
+                .ok_or("This worker needs an SSH controller")?;
+            Bridge::start(
+                &format!("http://127.0.0.1:{port}/v1"),
+                &self.model,
+                "SKY_CONTROLLER_TOKEN",
+                "controller",
+            )?
+        } else if !self.accounts.is_empty() {
+            Bridge::with_secret(
+                &self.base_url,
+                &self.model,
+                accounts::select(base, self, true)?,
+                &self.provider_name,
+            )?
         } else {
             Bridge::start(
                 &self.base_url,
@@ -115,7 +169,12 @@ pub fn parse_text(text: &str) -> Result<ConfigFile, String> {
     let base_url = match (raw.get("provider"), raw.get("upstream_url")) {
         (None, None) => installed_url,
         (Some(kind), None) if kind.as_str() == Some("chatgpt") => "http://127.0.0.1:1/v1".into(),
-        (Some(kind), Some(url)) if matches!(kind.as_str(), Some("custom" | "opencode-go")) => {
+        (Some(kind), Some(url))
+            if matches!(
+                kind.as_str(),
+                Some("custom" | "opencode-go" | "google" | "omniroute" | "omp" | "controller")
+            ) =>
+        {
             let url = url.as_str().ok_or("Invalid upstream URL")?;
             provider::endpoint(url)?;
             url.to_owned()
@@ -128,6 +187,14 @@ pub fn parse_text(text: &str) -> Result<ConfigFile, String> {
     // The core config parser is the single validator for routes, key names,
     // model names, token limits and reasoning effort.
     let config = ConfigFile {
+        accounts: match raw.get("accounts") {
+            None => Vec::new(),
+            Some(JsonValue::Array(items)) => items
+                .iter()
+                .map(|v| v.as_str().map(str::to_owned).ok_or("Invalid account"))
+                .collect::<Result<Vec<_>, _>>()?,
+            _ => return Err("Expected gateway account names".into()),
+        },
         provider_name: raw
             .get("provider")
             .and_then(JsonValue::as_str)
@@ -169,7 +236,7 @@ fn turn_budget(seconds: Option<u64>) -> Result<u64, String> {
     Ok(seconds)
 }
 
-fn create_config(opts: &Opts) -> Result<ConfigFile, String> {
+pub(super) fn create_config(opts: &Opts) -> Result<ConfigFile, String> {
     if opts.flag("chatgpt")
         && ["provider", "base-url", "key-env"]
             .iter()
@@ -177,19 +244,48 @@ fn create_config(opts: &Opts) -> Result<ConfigFile, String> {
     {
         return Err("ChatGPT uses its own fixed issuer and route".into());
     }
+    let kind = opts.one("provider").unwrap_or("");
+    if opts.flag("headless") && !opts.flag("chatgpt") && kind != "google" {
+        return Err("--headless requires Google or ChatGPT".into());
+    }
+    if kind != "google"
+        && (opts.one("google-project").is_some() || opts.one("google-location").is_some())
+    {
+        return Err("Google options require --provider google".into());
+    }
+    if matches!(kind, "google" | "controller")
+        && (opts.one("base-url").is_some() || opts.one("key-env").is_some())
+    {
+        return Err("This provider uses its own fixed route".into());
+    }
+    if opts.one("account").is_some() && opts.one("key-env").is_some() {
+        return Err("Choose saved accounts or a gateway environment key".into());
+    }
     let preset = match opts.one("provider") {
         Some("opencode-go") => true,
-        None | Some("custom") => false,
+        None | Some("custom" | "controller" | "omniroute" | "omp" | "google") => false,
         Some(other) => return Err(format!("Unknown provider: {other}")),
     };
-    let base_url = opts
-        .one("base-url")
-        .unwrap_or(if preset {
-            "https://opencode.ai/zen/go/v1"
-        } else {
-            "http://127.0.0.1:20128/v1"
-        })
-        .to_string();
+    let base_url = match kind {
+        "google" => google::endpoint(
+            opts.one("google-project")
+                .ok_or("Supply --google-project")?,
+            opts.one("google-location").unwrap_or("us-central1"),
+        )?,
+        "controller" => "http://127.0.0.1:1/v1".to_string(),
+        "omniroute" | "omp" => opts
+            .one("base-url")
+            .unwrap_or(accounts::gateway(kind)?)
+            .to_string(),
+        _ => opts
+            .one("base-url")
+            .unwrap_or(if preset {
+                "https://opencode.ai/zen/go/v1"
+            } else {
+                "http://127.0.0.1:20128/v1"
+            })
+            .to_string(),
+    };
     if opts.one("provider").is_some() {
         provider::endpoint(&base_url)?;
         if preset && base_url.trim_end_matches('/') != "https://opencode.ai/zen/go/v1" {
@@ -211,7 +307,12 @@ fn create_config(opts: &Opts) -> Result<ConfigFile, String> {
         .unwrap_or(if preset {
             "OPENCODE_API_KEY"
         } else {
-            "SKY_API_KEY"
+            match kind {
+                "omniroute" => "OMNIROUTE_API_KEY",
+                "omp" => "OMP_AUTH_GATEWAY_TOKEN",
+                "controller" => "SKY_CONTROLLER_TOKEN",
+                _ => "SKY_API_KEY",
+            }
         })
         .to_string();
     let reasoning_effort = opts.one("reasoning-effort").unwrap_or("high").to_string();
@@ -246,6 +347,7 @@ fn create_config(opts: &Opts) -> Result<ConfigFile, String> {
         None => turn_budget(None)?,
     };
     let config = ConfigFile {
+        accounts: opts.all("account"),
         provider_name: if opts.flag("chatgpt") {
             "chatgpt"
         } else {
@@ -384,7 +486,16 @@ fn chatgpt_catalog(base: &Path) -> Result<Vec<String>, String> {
 }
 
 pub fn setup(base: &Path, opts: &Opts) -> Result<JsonValue, String> {
-    setup_with_catalog(base, opts, chatgpt_catalog)
+    if opts.flag("headless") {
+        setup_with_catalog(base, opts, |base| {
+            if !credentials_saved(base)? {
+                super::oauth::login_mode(base, false, true)?
+            }
+            super::oauth::models(base)
+        })
+    } else {
+        setup_with_catalog(base, opts, chatgpt_catalog)
+    }
 }
 
 fn setup_with_catalog(
@@ -510,7 +621,22 @@ fn setup_with_catalog(
         config.model = super::oauth::select_model(&chatgpt_catalog(base)?, opts.one("model"))?;
         config.validate()?;
     }
-    let saved = config.chatgpt && credentials_saved(base)?;
+    let saved = if config.provider_name == "google" {
+        if crate::oauth_store::Session::open(base)?
+            .profiles()?
+            .get("google")
+            .is_none()
+        {
+            google::login(base, opts.flag("headless"))?;
+        }
+        google::token(base)?;
+        true
+    } else if !config.accounts.is_empty() {
+        accounts::select(base, &config, false)?;
+        true
+    } else {
+        config.chatgpt && credentials_saved(base)?
+    };
     // Python setup contract (beta/sky.py): write config.json LAST, tolerate
     // an identical partial prefix, and unwind everything written if setup
     // fails — a failed setup must not wedge the installation.
@@ -540,6 +666,9 @@ fn setup_with_catalog(
         } else if config.provider_name != "gateway" {
             util::set_field(&mut stored, "provider", s(&config.provider_name));
             util::set_field(&mut stored, "upstream_url", s(&config.base_url));
+        }
+        if !config.accounts.is_empty() {
+            util::set_field(&mut stored, "accounts", util::strings(&config.accounts));
         }
         let mut config_bytes = sky::json::stringify(&stored).into_bytes();
         config_bytes.push(b'\n');
@@ -654,7 +783,14 @@ pub fn doctor(base: &Path, opts: &Opts) -> Result<(JsonValue, i32), String> {
     let config = load(base)?;
     let availability = engine::detect();
     let installed = engine::installed(base);
-    let key_available = if config.chatgpt {
+    let controller = config.provider_name == "controller";
+    let key_available = if controller {
+        false
+    } else if config.provider_name == "google" {
+        google::token(base).is_ok()
+    } else if !config.accounts.is_empty() {
+        accounts::select(base, &config, false).is_ok()
+    } else if config.chatgpt {
         credentials_saved(base)?
     } else {
         std::env::var_os(&config.api_key_env).is_some_and(|value| !value.is_empty())
@@ -713,7 +849,12 @@ pub fn doctor(base: &Path, opts: &Opts) -> Result<(JsonValue, i32), String> {
             JsonValue::Bool(true),
         );
     }
-    if !key_available {
+    if controller {
+        util::set_field(&mut out, "model_route", s("requires_ssh_controller"));
+        if opts.flag("check-model") {
+            ok = false;
+        }
+    } else if !key_available {
         ok = false;
         util::set_field(&mut out, "model_route", s("failed"));
         util::set_field(
@@ -721,6 +862,8 @@ pub fn doctor(base: &Path, opts: &Opts) -> Result<(JsonValue, i32), String> {
             "model_error",
             s(if config.chatgpt {
                 "Missing ChatGPT session".to_string()
+            } else if config.provider_name == "google" || !config.accounts.is_empty() {
+                "Missing or invalid login profile".to_string()
             } else {
                 format!("Missing API key in {}", config.api_key_env)
             }),

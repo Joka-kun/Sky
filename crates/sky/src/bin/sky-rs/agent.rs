@@ -185,23 +185,14 @@ fn create_registration(base: &Path, opts: &Opts, attached: bool) -> Result<JsonV
         util::write_new(&path, bytes.as_bytes(), 0o600)?;
     }
     verify_standalone(&path, &sha, exe.clone())?;
-    registration(
-        &path,
-        &sha,
-        &exe,
-        if config.chatgpt {
-            ""
-        } else {
-            &config.api_key_env
-        },
-    )
+    registration(&path, &sha, &exe, &config.client_env())
 }
 
 pub(super) fn registration(
     path: &Path,
     sha: &str,
     exe: &Path,
-    key_env: &str,
+    env_vars: &[String],
 ) -> Result<JsonValue, String> {
     let path = path.to_str().ok_or("Non-Unicode policy path")?;
     let args = [
@@ -224,14 +215,7 @@ pub(super) fn registration(
                     s(exe.to_str().ok_or("Non-Unicode executable path")?),
                 ),
                 ("args", JsonValue::Array(args.into_iter().map(s).collect())),
-                (
-                    "env_vars",
-                    JsonValue::Array(if key_env.is_empty() {
-                        vec![]
-                    } else {
-                        vec![s(key_env)]
-                    }),
-                ),
+                ("env_vars", strings(env_vars)),
                 ("startup_timeout_sec", n(20)),
                 (
                     "tool_timeout_sec",

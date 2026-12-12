@@ -10,12 +10,14 @@
 
 #![forbid(unsafe_code)]
 
+mod accounts;
 mod agent;
 mod benchmark;
 mod bootstrap;
 mod config;
 mod contract;
 mod engine;
+mod google;
 mod guided;
 mod image;
 mod install;
@@ -28,6 +30,7 @@ mod provider;
 mod receipt;
 mod registration;
 mod relay;
+mod remote;
 mod responses;
 mod runner;
 mod selection;
@@ -76,13 +79,41 @@ struct CommandSpec {
 
 fn command_spec(command: &str) -> Option<CommandSpec> {
     let spec = match command {
+        "login" | "logout" => CommandSpec {
+            booleans: &["headless", "token-stdin"],
+            values: &["base", "provider", "account", "base-url", "subscription"],
+            positional_run: false,
+        },
+        "target-add" => CommandSpec {
+            booleans: &["controller"],
+            values: &["base", "target", "host", "remote-base", "policy-sha256"],
+            positional_run: false,
+        },
+        "target-list" | "target-remove" | "remote-check" | "remote-config" | "remote-run"
+        | "__remote-worker" => CommandSpec {
+            booleans: if command == "remote-config" {
+                &["codex"]
+            } else {
+                &[]
+            },
+            values: match command {
+                "remote-run" => &["base", "target", "request-id", "task"],
+                "__remote-worker" => &["base", "policy-sha256"],
+                "target-list" => &["base"],
+                _ => &["base", "target"],
+            },
+            positional_run: false,
+        },
         "setup" => CommandSpec {
-            booleans: &["chatgpt", "native-sandbox", "pull-image"],
+            booleans: &["chatgpt", "headless", "native-sandbox", "pull-image"],
             values: &[
                 "base",
                 "base-url",
                 "model",
                 "provider",
+                "account",
+                "google-project",
+                "google-location",
                 "key-env",
                 "image",
                 "engine",
@@ -150,7 +181,7 @@ fn command_spec(command: &str) -> Option<CommandSpec> {
             positional_run: false,
         },
         "chatgpt-login" => CommandSpec {
-            booleans: &["new-account"],
+            booleans: &["new-account", "headless"],
             values: &["base"],
             positional_run: false,
         },
@@ -203,6 +234,7 @@ fn command_spec(command: &str) -> Option<CommandSpec> {
             booleans: &["standalone", "session-projects", "compact-replies"],
             values: &[
                 "base",
+                "target",
                 "policy",
                 "policy-sha256",
                 "allow-model",
@@ -262,7 +294,7 @@ fn command_spec(command: &str) -> Option<CommandSpec> {
             positional_run: false,
         },
         "install" => CommandSpec {
-            booleans: &[],
+            booleans: &["configure"],
             values: &["prefix", "sha256"],
             positional_run: false,
         },
@@ -315,6 +347,8 @@ fn parse(raw: &[String]) -> Result<(String, Opts), String> {
     }
     let spec = command_spec(&command)
         .ok_or_else(|| format!("unknown command '{command}'; try sky-rs --help"))?;
+    let configure = (command == "install" && raw.iter().any(|v| v == "--configure"))
+        .then(|| command_spec("setup").unwrap());
     let mut opts = Opts::default();
     let mut index = 1;
     while index < raw.len() {
@@ -343,12 +377,20 @@ fn parse(raw: &[String]) -> Result<(String, Opts), String> {
             Some((name, value)) => (name, Some(value.to_string())),
             None => (name, None),
         };
-        if spec.booleans.contains(&name) {
+        if spec.booleans.contains(&name)
+            || configure
+                .as_ref()
+                .is_some_and(|s| s.booleans.contains(&name))
+        {
             if inline.is_some() {
                 return Err(format!("--{name} does not take a value"));
             }
             opts.flags.insert(name.to_string());
-        } else if spec.values.contains(&name) {
+        } else if spec.values.contains(&name)
+            || (name != "base"
+                && name != "account"
+                && configure.as_ref().is_some_and(|s| s.values.contains(&name)))
+        {
             let value = match inline {
                 Some(value) => value,
                 None => {
@@ -375,6 +417,10 @@ fn parse(raw: &[String]) -> Result<(String, Opts), String> {
     {
         return Err("Choose --project or the policy arguments, not both".into());
     }
+    if matches!(command.as_str(), "setup" | "install") && opts.one("provider") == Some("chatgpt") {
+        opts.values.remove("provider");
+        opts.flags.insert("chatgpt".into());
+    }
     if command == "run" {
         runner::expand_mcp_inputs(&mut opts)?;
     }
@@ -386,7 +432,7 @@ const RUN_ERROR_NEXT_STEP: &str =
 
 const GLOBAL_HELP: &str = r#"usage: sky-rs [-h] [--version] COMMAND ...
 
-Sky closed beta — bounded repository work.
+Sky 5.0 alpha — bounded repository work.
 
 commands:
   setup             configure a fresh installation
@@ -403,6 +449,13 @@ commands:
   connect           verify an MCP policy connection
   demo              run one explicit model-backed demo
   benchmark         compare Codex and Codex+Sky (uses model quota)
+  login / logout    manage ChatGPT, Google, OmniRoute or OMP accounts
+  target-add        register a named, policy-pinned SSH runner
+  target-list       list SSH targets
+  target-remove     remove one SSH target
+  remote-check      verify SSH runner and pinned scope
+  remote-run        delegate a task to one named target
+  remote-config     print MCP registration for selected targets
   chatgpt-login     sign in this installation to ChatGPT
   chatgpt-models    list available ChatGPT models
   chatgpt-logout    clear the installation ChatGPT session
@@ -429,7 +482,11 @@ is the default, or use --native-sandbox.
 
 model options:
   --chatgpt                    use the installation ChatGPT session
-  --provider custom|opencode-go  use an HTTPS OpenAI-compatible provider
+  --headless                   print OAuth URL and SSH forwarding instructions
+  --provider NAME              google, omniroute, omp, controller, custom or opencode-go
+  --google-project ID          Vertex AI project (optional --google-location REGION)
+  --account NAME               saved gateway profile (repeat for round-robin)
+  --provider controller        runner receives inference over SSH from the controller
   --base-url URL               provider or local gateway URL
   --model MODEL                model name
   --key-env NAME               environment variable containing the API key
@@ -520,8 +577,13 @@ run_done event or RESULT.json.
 Remove an owned installation. Nonempty run evidence also requires --purge.
 "#
         }
+        "login" | "logout" => {
+            "sky-rs login|logout [--base DIR] --provider chatgpt|google [--headless]\nsky-rs login --provider omniroute|omp --account NAME [--base-url URL] --token-stdin\nsky-rs login --provider omp --subscription PROVIDER (uses omp auth-broker login)\nsky-rs logout --provider omniroute|omp --account NAME\n"
+        }
+        "target-add" | "target-remove" | "target-list" | "remote-config" | "remote-check"
+        | "remote-run" => remote::HELP,
         "chatgpt-login" => {
-            r#"usage: sky-rs chatgpt-login [-h] [--base DIR] [--new-account]
+            r#"usage: sky-rs chatgpt-login [-h] [--base DIR] [--new-account] [--headless]
 
 Open official browser sign-in for this installation.
 "#
@@ -589,7 +651,7 @@ Remove a project integration or revoke a content-addressed policy.
         "serve" => {
             r#"usage: sky-rs serve [-h] (--policy PATH --policy-sha256 HASH | --session-projects) [--standalone] [--compact-replies]
 
-Run the headless MCP stdio server. stdout contains only protocol messages.
+Or: sky-rs serve --target NAME [--target NAME ...]\nRun the headless MCP stdio server. stdout contains only protocol messages.
 Session options:
   --allow-model NAME           permit this worker model override (repeatable)
   --max-context-bytes N        session context ceiling in bytes (default: 192000, max: 512000)
@@ -624,10 +686,12 @@ an installation readiness check and may consume substantial quota.
 "#
         }
         "install" => {
-            r#"usage: sky-rs install [-h] --prefix DIR [--sha256 HEX]
+            r#"usage: sky-rs install [-h] --prefix DIR [--sha256 HEX] [--configure SETUP_OPTIONS]
 
 Install the current executable into a new absolute private prefix. --sha256
 checks the running binary before installation.
+With --configure choose setup options here, including --provider, --headless
+and --engine. For saved accounts run login then setup separately. See setup --help.
 "#
         }
         "verify" => {
@@ -792,6 +856,9 @@ fn dispatch(command: &str, opts: &Opts) -> Result<i32, String> {
     if command == "__model-worker" {
         return Ok(worker::run(opts));
     }
+    if command == "serve" && opts.one("target").is_some() {
+        return remote::serve(&base_path(opts)?, opts);
+    }
     if command == "serve" {
         if opts.flag("session-projects") {
             if opts.one("policy").is_some() || opts.one("policy-sha256").is_some() {
@@ -817,13 +884,24 @@ fn dispatch(command: &str, opts: &Opts) -> Result<i32, String> {
         ));
     }
     if command == "install" {
-        print_json(&install::install(
-            Path::new(
-                opts.one("prefix")
-                    .ok_or("Supply --prefix /new/installation")?,
-            ),
-            opts.one("sha256"),
-        )?);
+        let prefix = Path::new(
+            opts.one("prefix")
+                .ok_or("Supply --prefix /new/installation")?,
+        );
+        if opts.flag("configure") {
+            config::create_config(opts)?;
+        }
+        let mut receipt = install::install(prefix, opts.one("sha256"))?;
+        if opts.flag("configure") {
+            let report = config::setup(prefix, opts).map_err(|error| {
+                format!(
+                    "Installed at {}. Run setup there to retry configuration. {error}",
+                    prefix.display()
+                )
+            })?;
+            util::set_field(&mut receipt, "setup", report);
+        }
+        print_json(&receipt);
         return Ok(0);
     }
 
@@ -843,6 +921,12 @@ fn dispatch(command: &str, opts: &Opts) -> Result<i32, String> {
     }
     let base = dispatch_base_path(command, opts)?;
     match command {
+        "login" | "logout" => {
+            print_json(&accounts::manage(&base, opts, command == "login")?);
+            Ok(0)
+        }
+        "target-add" | "target-remove" | "target-list" | "remote-config" | "remote-run"
+        | "remote-check" | "__remote-worker" => remote::command(command, &base, opts),
         "verify" => {
             print_json(&install::verify(&base)?);
             Ok(0)
@@ -883,7 +967,7 @@ fn dispatch(command: &str, opts: &Opts) -> Result<i32, String> {
             Ok(0)
         }
         "chatgpt-login" => {
-            oauth::login(&base, opts.flag("new-account"))?;
+            oauth::login_mode(&base, opts.flag("new-account"), opts.flag("headless"))?;
             print_json(&util::obj(vec![("ok", sky::json::JsonValue::Bool(true))]));
             Ok(0)
         }
