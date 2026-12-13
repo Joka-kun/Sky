@@ -133,9 +133,9 @@ with tempfile.TemporaryDirectory() as directory:
     assert results[2]["isError"] and results[3]["isError"]
     cli("target-remove", "--target", "alpha")
     assert sorted(cli("target-list")) == ["beta"]
-    cli("uninstall", "--yes", "--purge")
-    assert not base.exists()
     binary = DIST
+    cli("uninstall", "--base", base, "--yes", "--purge")
+    assert not base.exists()
     base = root / "google"
     binary = cli("install", "--prefix", base)["command"]
     cli("login", "--provider", "omp", "--account", "tmp",
@@ -149,10 +149,13 @@ with tempfile.TemporaryDirectory() as directory:
     assert "us-central1-aiplatform.googleapis.com/v1beta1/projects/sky-dev/" in cfg
     cli("logout", "--provider", "google")
     assert "google" not in json.loads(store.read_text())
-    cli("uninstall", "--yes", "--purge")
     binary = DIST
+    cli("uninstall", "--base", base, "--yes", "--purge")
+    assert not base.exists()
     installed = cli("install", "--prefix", root / "one-step", "--configure",
                     "--engine", "host", "--provider", "omniroute", "--model", "fixture")
     assert installed["setup"]["configured"]
     assert json.loads((root / "one-step/config.json").read_text())["provider"] == "omniroute"
+    cli("uninstall", "--base", root / "one-step", "--yes", "--purge")
+    assert not (root / "one-step").exists()
     print("PASS headless OAuth denial, Google config, gateway profiles, target isolation, MCP scope, install and uninstall")

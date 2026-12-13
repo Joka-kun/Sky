@@ -1,30 +1,36 @@
 # Standalone Rust client
 
-For a first installation of Beta 4.9.2, the Russian quick start includes archive verification, ChatGPT sign-in, a check engine for each supported OS and MCP registration. [Пошаговая установка](QUICKSTART.ru.md) · [Platform support](PLATFORMS.md)
+For a first installation of v5 Beta, the Russian quick start includes archive verification, ChatGPT sign-in, a check engine for each supported OS and MCP registration. [Пошаговая установка](QUICKSTART.ru.md) · [Platform support](PLATFORMS.md)
 
 `sky-rs` is the user-facing binary in the standalone Sky beta. Install it into a **new** prefix. It contains the launcher, worker, provider adapters, checks and MCP server. No bundled Python, `sky.py`, or separate Sky core executable is required. Python is a project dependency only when a selected check uses it. Do not install this binary over a packaged beta installation or point its uninstaller at one.
 
+## SSH and model access
+
+[Remote setup guide (RU)](SKY-5-REMOTE.ru.md) covers a controller on macOS and a Linux runner. Install the same build at both ends. Register the server policy with `target-add`, inspect it with `remote-check` and generate a dedicated MCP entry with `remote-config`. Use `--controller` when model access stays on the Mac. Omit it for server-side credentials. In the latter mode, the Mac only needs `install`.
+
+For ChatGPT or Google Cloud Vertex AI, `login --provider chatgpt --headless` or `login --provider google --headless` prints a browser URL and an SSH tunnel command. Use the tunnel from the browser machine. Google requires a Desktop OAuth client and a Vertex AI project. The beta qualification covers offline responses and the callback flow. Live user consent and a live OMP subscription login remain unverified.
+
 ## Build and install
 
-Download the archive for your OS and the separate `SHA256SUMS` from the public release. The table gives the checksum command for each archive. Match its SHA-256 to the line with the exact archive name before extracting it. Run the install commands below from the extracted directory. Allow at least 5 GiB of free space on the installation volume for runs. [Beta 4.9.2 downloads](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.4.9.2) · [Latest release](https://github.com/teo-nex/Sky/releases/latest)
+Download the archive for your OS and the separate `SHA256SUMS` from the public release. The table gives the checksum command for each archive. Match its SHA-256 to the line with the exact archive name before extracting it. Run the install commands below from the extracted directory. Allow at least 5 GiB of free space on the installation volume for runs. [v5 Beta downloads](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.5.0.1) · [Latest release](https://github.com/teo-nex/Sky/releases/latest)
 
 | Platform | Check the downloaded archive |
 | --- | --- |
-| macOS Apple Silicon | `shasum -a 256 sky-native-0.1.0-beta.4.9.2-macos-arm64.tar.gz` |
-| Windows x64, PowerShell | `Get-FileHash -Algorithm SHA256 .\sky-native-0.1.0-beta.4.9.2-windows-x86_64.tar.gz` |
-| Linux x64 | `sha256sum sky-native-0.1.0-beta.4.9.2-linux-x86_64.tar.gz` |
+| macOS Apple Silicon | `shasum -a 256 sky-native-0.1.0-beta.5.0.1-macos-arm64.tar.gz` |
+| Windows x64, PowerShell | `Get-FileHash -Algorithm SHA256 .\sky-native-0.1.0-beta.5.0.1-windows-x86_64.tar.gz` |
+| Linux x64 | `sha256sum sky-native-0.1.0-beta.5.0.1-linux-x86_64.tar.gz` |
 
 On macOS or Linux, install and check the receipt in the same shell.
 
 ```sh
-SKY="$HOME/.sky-native-4.9.2/bin/sky-rs"
-./sky-rs install --prefix "$HOME/.sky-native-4.9.2" && "$SKY" verify
+SKY="$HOME/.sky-native-5.0.1/bin/sky-rs"
+./sky-rs install --prefix "$HOME/.sky-native-5.0.1" && "$SKY" verify
 ```
 
 In Windows PowerShell, keep this session open for setup.
 
 ```powershell
-$prefix = Join-Path $env:USERPROFILE '.sky-native-4.9.2'
+$prefix = Join-Path $env:USERPROFILE '.sky-native-5.0.1'
 $sky = Join-Path $prefix 'bin\sky-rs.exe'
 .\sky-rs.exe install --prefix $prefix
 if ($LASTEXITCODE -eq 0) { & $sky verify }

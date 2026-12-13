@@ -1,6 +1,6 @@
 # Разработка Sky
 
-Бета 4.9.2 распространяется как нативный `sky-rs`. Если хотите пользоваться Sky в своём агенте, скачайте готовый архив. Для разработки используйте репозиторий и стабильный Rust с Cargo. [Установка готовой версии](QUICKSTART.ru.md) · [Релиз 4.9](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.4.9.2)
+Sky v5 Beta распространяется как нативный `sky-rs`. Если хотите пользоваться Sky в своём агенте, скачайте готовый архив. Для разработки используйте репозиторий и стабильный Rust с Cargo. [Установка готовой версии](QUICKSTART.ru.md) · [Релиз 4.9](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.5.0.1)
 
 [Архитектура нативного Sky 4.9](ARCHITECTURE.ru.md) описывает путь задания от CLI и MCP до приёмки кандидата и записи результата.
 
@@ -9,7 +9,7 @@
 ```sh
 git clone https://github.com/teo-nex/Sky.git
 cd Sky
-git switch --detach v0.1.0-beta.4.9.2
+git switch --detach v0.1.0-beta.5.0.1
 cargo build --release --locked --manifest-path crates/sky/Cargo.toml --features standalone-client --bin sky-rs
 ```
 
