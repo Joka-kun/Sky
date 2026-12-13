@@ -6,11 +6,13 @@ Sky is an experimental execution layer for AI coding agents. A parent delegates 
 
 Sky targets **50–99% fewer tokens** on tasks where a worker can complete a bounded change with a small context. In the 4.8.9 Linux study, Sky used **30.9% fewer input and output tokens than clean Codex** and **78.5% fewer than the personal Codex profile**. The upper target of 99% remains unverified in this study.
 
-## Sky 5.0 alpha · development branch
+## Sky 5.0 Beta 1 · opt-in preview
 
-[SSH and sign-in guide (RU)](docs/SKY-5-REMOTE.ru.md) · Build this branch and install it in a separate directory. A Mac controller can delegate to named Linux runners over SSH. Each target pins a scoped policy, check engine and review-only candidate. Keep model access on the controller or configure the server independently.
+[Download the prerelease](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.5.0.1) · [Установка и работа через SSH](docs/SKY-5-REMOTE.ru.md)
 
-The alpha adds browser sign-in over a forwarded loopback port for ChatGPT and Google Cloud Vertex AI, and named gateway profiles for OmniRoute and Oh My Pi. These features require the alpha binaries on both ends. The instructions below cover the published beta.
+Delegate from a Mac to a Linux project over SSH without cloning the project on the Mac. Install the same 5.0 build in a separate directory on each machine. Register a named target and pin the server policy that defines files, checks and job limits. Review the returned candidate before transferring any changes. Model access can stay on the controller or run on the server.
+
+Headless ChatGPT and Google Cloud Vertex AI login uses a browser on a second machine and an SSH tunnel. Google requires a Desktop OAuth client and a Vertex AI project. You can also configure named OmniRoute and Oh My Pi profiles. The 4.9.2 installation below stays available for rollback. The historical benchmark numbers above cover earlier builds.
 
 ## Install Sky Beta 4.9.2
 

@@ -63,13 +63,13 @@ jobs:
           "$smoke/installed/bin/$BINARY" agent-config --base "$smoke/installed" --codex
           "$smoke/installed/bin/$BINARY" agent-config --base "$smoke/installed" --codex
           python -c 'import os, pathlib, tomllib; c = tomllib.loads((pathlib.Path(os.environ["CODEX_HOME"]) / "config.toml").read_text()); assert c["model"] == "fixture"; assert "--session-projects" in c["mcp_servers"]["sky"]["args"]'
-      - name: Verify upgrades from Beta 4.9 and 4.9.1 and rollback
+      - name: Verify upgrades from Beta 4.9, 4.9.1 and 4.9.2 and rollback
         shell: bash
         env:
           PLATFORM: ${{ matrix.platform }}
           BINARY: ${{ matrix.binary }}
         run: |
-          for previous in 4.9 4.9.1; do
+          for previous in 4.9 4.9.1 4.9.2; do
             archive="$RUNNER_TEMP/sky-native-0.1.0-beta.${previous}-$PLATFORM.tar.gz"
             curl --fail --location --silent --show-error --retry 3 "https://github.com/teo-nex/Sky/releases/download/v0.1.0-beta.${previous}/${archive##*/}" -o "$archive"
             python -B scripts/ci/upgrade.py "$archive" "$RUNNER_TEMP/sky-native-smoke/installed/bin/$BINARY"
@@ -80,6 +80,7 @@ jobs:
           BINARY: ${{ matrix.binary }}
         run: |
           binary="$RUNNER_TEMP/sky-native-smoke/installed/bin/$BINARY"
+          python -B crates/sky/tests/remote_login_cli.py "$binary"
           python -B benchmarks/standalone_task.py --binary "$binary" --builtin-check --runs 3 > standalone-smoke.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
