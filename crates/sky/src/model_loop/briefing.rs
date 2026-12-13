@@ -7,25 +7,25 @@ use super::*;
 const SELECTIVE_INPUT_GUIDANCE: &str = "\nThe task contract inputs list readable permissions, not a required reading list. Follow the supplied task specification and choose the relevant source files, tests and referenced specifications. Batch only reads whose relevance is already established. A path being listed as readable is not by itself a reason to read it.";
 const MAX_INLINE_INPUT_BYTES: usize = 16_384;
 
-// A scoped request can repeat the same text in the goal, the requirement and
-// the first caller message. Collapse only that exact envelope on the wire.
-fn scoped_brief<'a>(
-    draft: &crate::sealed::Draft,
-    history: &'a [JsonValue],
-) -> (String, &'a [JsonValue]) {
-    const REFERENCE: &str = "Fulfil the user requirement below.";
-    if let ([requirement], [first, rest @ ..]) = (draft.requirements.as_slice(), history)
-        && requirement.source == "user"
-        && requirement.text.len() > REFERENCE.len()
-        && first.as_object().is_some_and(|fields| fields.len() == 2)
-        && first.get("role").and_then(JsonValue::as_str) == Some("user")
-        && first.get("content").and_then(JsonValue::as_str) == Some(&requirement.text)
-        && let Some(suffix) = draft.goal.strip_prefix(&requirement.text)
-        && (suffix.is_empty() || suffix.starts_with('\n'))
+// Keep the caller's original message, including its position and whitespace.
+// Only reference it when a single user requirement and the entire goal prefix
+// match it literally. The sealed draft and the caller history are immutable.
+const USER_TASK: &str = "See the following user message.";
+
+fn scoped_goal(draft: &crate::sealed::Draft, history: &[JsonValue]) -> Option<String> {
+    let ([requirement], [first, ..]) = (draft.requirements.as_slice(), history) else {
+        return None;
+    };
+    if requirement.source != "user"
+        || requirement.text.len() <= USER_TASK.len()
+        || !first.as_object().is_some_and(|fields| fields.len() == 2)
+        || first.get("role").and_then(JsonValue::as_str) != Some("user")
+        || first.get("content").and_then(JsonValue::as_str) != Some(&requirement.text)
     {
-        return (format!("{REFERENCE}{suffix}"), rest);
+        return None;
     }
-    (draft.goal.clone(), history)
+    let suffix = draft.goal.strip_prefix(&requirement.text)?;
+    (suffix.is_empty() || suffix.starts_with('\n')).then(|| format!("{USER_TASK}{suffix}"))
 }
 
 pub(super) fn compile_briefing_messages(
@@ -141,6 +141,7 @@ pub(super) fn compile_briefing_messages(
         system_instructions.push('\n');
         system_instructions.push_str(crate::model_economy::INPUT_CATALOG_GUIDANCE);
     }
+    system_instructions.push_str("\nBefore submitting, compare the proposed result with each requirement in the brief, including edge cases. A passing check may cover only part of the task.");
     let system_msg = JsonValue::Object(vec![
         ("role".to_string(), JsonValue::String("system".to_string())),
         (
@@ -149,12 +150,24 @@ pub(super) fn compile_briefing_messages(
         ),
     ]);
 
+    let history = original_messages
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let goal = scoped_goal(draft, history);
     let reqs_json: Vec<JsonValue> = draft
         .requirements
         .iter()
         .map(|r| {
             JsonValue::Object(vec![
-                ("text".to_string(), JsonValue::String(r.text.clone())),
+                (
+                    "text".to_string(),
+                    JsonValue::String(if goal.is_some() {
+                        USER_TASK.into()
+                    } else {
+                        r.text.clone()
+                    }),
+                ),
                 ("source".to_string(), JsonValue::String(r.source.clone())),
                 (
                     "checks".to_string(),
@@ -164,13 +177,11 @@ pub(super) fn compile_briefing_messages(
         })
         .collect();
 
-    let history = original_messages
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    let (goal, history) = scoped_brief(draft, history);
     let task_data = JsonValue::Object(vec![
-        ("goal".to_string(), JsonValue::String(goal)),
+        (
+            "goal".to_string(),
+            JsonValue::String(goal.unwrap_or_else(|| draft.goal.clone())),
+        ),
         (
             "context_summary".to_string(),
             JsonValue::String(draft.context.summary.clone()),

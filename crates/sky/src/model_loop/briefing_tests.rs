@@ -284,10 +284,14 @@ fn exact_user_brief_is_sent_once_and_followup_is_kept() {
         &Default::default(),
     );
     let items = compiled.as_array().unwrap();
-    assert_eq!(items.len(), 3);
-    assert_eq!(items[2], followup);
+    assert_eq!(items.len(), 4);
+    assert_eq!(items[2], input(task));
+    assert_eq!(items[3], followup);
     let brief = items[1].get("content").unwrap().as_str().unwrap();
-    assert_eq!(brief.matches(task).count(), 1);
+    assert_eq!(json::stringify(&compiled).matches(task).count(), 1);
+    assert!(brief.contains(super::USER_TASK));
+    assert_eq!(d.requirements[0].text, task);
+    assert_eq!(d.goal, format!("{task}\nVerify the candidate."));
     assert!(brief.contains("Verify the candidate."));
     let other = compile_briefing_messages(
         &d,
@@ -301,11 +305,14 @@ fn exact_user_brief_is_sent_once_and_followup_is_kept() {
         fields.push(("name".into(), J::String("reviewer".into())));
     }
     let raw = [annotated];
-    assert_eq!(super::scoped_brief(&d, &raw).1, &raw);
+    assert!(super::scoped_goal(&d, &raw).is_none());
     d.goal = format!("{task} with more detail");
     let raw = [input(task)];
-    assert_eq!(
-        super::scoped_brief(&d, &raw),
-        (d.goal.clone(), raw.as_slice())
-    );
+    assert!(super::scoped_goal(&d, &raw).is_none());
+    d.goal = task.into();
+    d.requirements[0].source = "TASK.md".into();
+    assert!(super::scoped_goal(&d, &raw).is_none());
+    d.requirements[0].source = "user".into();
+    d.requirements.push(d.requirements[0].clone());
+    assert!(super::scoped_goal(&d, &raw).is_none());
 }

@@ -3,13 +3,15 @@ use super::*;
 use sky::mcp_server::ClientGuide;
 use sky::mcp_server::rpc::{error_response, parse_frame, read_frame, result_response};
 use std::{collections::BTreeMap, io, thread};
+
 struct Active {
     id: Value,
     request: String,
     control: controller::Control,
     handle: thread::JoinHandle<()>,
 }
-const REMOTE_INSTRUCTIONS: &str = "Call sky_delegate once. If a brief exists, just reference it as task. No polling or auto-apply.";
+
+const REMOTE_INSTRUCTIONS: &str = "Call sky_delegate once. Reference an existing brief in one sentence, keeping extra user constraints. No polling or auto-apply.";
 
 fn instructions(guide: ClientGuide) -> String {
     if guide == ClientGuide::Native {
@@ -19,7 +21,7 @@ fn instructions(guide: ClientGuide) -> String {
     format!(
         "{REMOTE_INSTRUCTIONS} Use one concise functions.exec for Sky and all requested follow-ups:\n\
          // @exec: {{\"yield_time_ms\": {ms}}}\n\
-         Await r. If r.isError || JSON.parse(r.content[0].text).state!=='SUCCEEDED', print r and exit(). \
+         Await Sky as r. If r.isError || JSON.parse(r.content[0].text).state!=='SUCCEEDED', print r and exit(). \
          Then await explicit follow-ups in order, stopping on error. Print only last result or first failure. No store/load."
     )
 }
