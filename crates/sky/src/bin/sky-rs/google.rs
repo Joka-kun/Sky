@@ -77,10 +77,13 @@ fn exchange(
     let raw = response
         .read_to_end(65536)
         .map_err(|_| "Cannot read Google OAuth response")?;
-    let doc = json::parse_control(
-        std::str::from_utf8(&raw).map_err(|_| "Invalid Google OAuth response")?,
-    )
-    .map_err(|_| "Invalid Google OAuth response")?;
+    parse_tokens(&raw, previous, id)
+}
+
+fn parse_tokens(raw: &[u8], previous: Option<&str>, id: &str) -> Result<JsonValue, String> {
+    let doc =
+        json::parse_control(std::str::from_utf8(raw).map_err(|_| "Invalid Google OAuth response")?)
+            .map_err(|_| "Invalid Google OAuth response")?;
     let access = util::require_str(&doc, "access_token")?;
     let refresh = util::get_str(&doc, "refresh_token")
         .or(previous)
@@ -178,6 +181,20 @@ pub fn token(base: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn google_offline_grant_and_refresh() {
+        let initial = br#"{"access_token":"sample","refresh_token":"offline","expires_in":3600}"#;
+        let renewed = br#"{"access_token":"new","expires_in":1800}"#;
+        let first = parse_tokens(initial, None, "desktop").unwrap();
+        assert_eq!(util::get_str(&first, "client"), Some("desktop"));
+        assert_eq!(util::get_str(&first, "refresh"), Some("offline"));
+        assert!(parse_tokens(renewed, None, "desktop").is_err());
+        let next = parse_tokens(renewed, util::get_str(&first, "refresh"), "desktop").unwrap();
+        assert_eq!(util::get_str(&next, "access"), Some("new"));
+        assert_eq!(util::get_str(&next, "refresh"), Some("offline"));
+        assert!(next.get("expires").unwrap().as_u64().unwrap() > oauth::now().unwrap());
+    }
+
     #[test]
     fn only_derived_vertex_endpoints_can_receive_a_token() {
         for region in ["global", "us-central1"] {

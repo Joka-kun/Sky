@@ -616,6 +616,20 @@ mod audit_session_tests {
     use super::super::util;
     use super::*;
     #[test]
+    fn chatgpt_grant_and_refresh_preserve_required_scopes() {
+        let grant = json::parse_control(r#"{"token_type":"Bearer","access_token":"sample","refresh_token":"offline","expires_in":3600,"scope":"resource.invoke chatgpt.tokens.use.direct"}"#).unwrap();
+        let initial = checked_tokens(&grant, true).unwrap();
+        assert_eq!(string(&initial, "access_token").unwrap(), "sample");
+        assert_eq!(initial.get("scopes").unwrap().as_array().unwrap().len(), 2);
+        let rotated = json::parse_control(r#"{"token_type":"Bearer","access_token":"new","refresh_token":"rotated","expires_in":1800}"#).unwrap();
+        assert!(checked_tokens(&rotated, true).is_err());
+        let update = checked_tokens(&rotated, false).unwrap();
+        assert_eq!(string(&update, "refresh_token").unwrap(), "rotated");
+        assert!(update.get("scopes").is_none());
+        assert!(update.get("expires_at").unwrap().as_u64().unwrap() > now().unwrap());
+    }
+
+    #[test]
     fn chatgpt_catalog_prefers_luna_then_terra_and_requires_explicit_sol() {
         let catalog: Vec<String> = ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna"]
             .into_iter()
