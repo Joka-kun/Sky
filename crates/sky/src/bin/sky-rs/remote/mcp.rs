@@ -9,14 +9,32 @@ struct Active {
     control: controller::Control,
     handle: thread::JoinHandle<()>,
 }
+const REMOTE_INSTRUCTIONS: &str = "Call sky_delegate once. If a brief exists, just reference it as task. No polling or auto-apply.";
+
+fn instructions(guide: ClientGuide) -> String {
+    if guide == ClientGuide::Native {
+        return REMOTE_INSTRUCTIONS.into();
+    }
+    let ms = sky::mcp_server::TERMINAL_TOOL_TIMEOUT_SECONDS * 1000;
+    format!(
+        "{REMOTE_INSTRUCTIONS} Use one concise functions.exec for Sky and all requested follow-ups:\n\
+         // @exec: {{\"yield_time_ms\": {ms}}}\n\
+         Await r. If r.isError || JSON.parse(r.content[0].text).state!=='SUCCEEDED', print r and exit(). \
+         Then await explicit follow-ups in order, stopping on error. Print only last result or first failure. No store/load."
+    )
+}
+
 fn tools(targets: &BTreeMap<String, Target>, guide: ClientGuide) -> Value {
     let names = util::strings(&targets.keys().cloned().collect::<Vec<_>>());
-    // The SSH runner already waits for completion and fetches the receipt.
-    let delegate = guide.terminal(
-        "Run one task on a pinned SSH target. Reference an existing project brief instead of copying it. \
-         This call waits and returns the terminal receipt. On SUCCEEDED, use it directly without polling or fetching it again. \
-         Review the candidate. Never apply automatically.",
-    );
+    let delegate = match guide {
+        ClientGuide::Codex => format!(
+            "Pinned SSH. Start functions.exec with // @exec: {{\"yield_time_ms\": {}}}. \
+             Await SUCCEEDED without polling. Chain requested follow-ups in the same cell, stopping on error. \
+             If yielded, use functions.wait.",
+            sky::mcp_server::TERMINAL_TOOL_TIMEOUT_SECONDS * 1000
+        ),
+        ClientGuide::Native => "Run one pinned SSH task without polling. Review the SUCCEEDED receipt before any requested follow-up.".into(),
+    };
     let mut list = Vec::new();
     for (name, description) in [
         ("sky_delegate", delegate.as_str()),
@@ -163,7 +181,8 @@ pub fn serve(base: &Path, opts: &Opts) -> Result<i32, String> {
         };
         let result = match req.method.as_str() {
             "initialize" => {
-                client_guide.get_or_insert_with(|| ClientGuide::from_initialize(&req.params));
+                let guide =
+                    *client_guide.get_or_insert_with(|| ClientGuide::from_initialize(&req.params));
                 result_response(
                     id,
                     obj(vec![
@@ -182,6 +201,7 @@ pub fn serve(base: &Path, opts: &Opts) -> Result<i32, String> {
                             ]),
                         ),
                         ("capabilities", obj(vec![("tools", obj(vec![]))])),
+                        ("instructions", s(instructions(guide))),
                     ]),
                 )
             }

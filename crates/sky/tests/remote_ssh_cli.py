@@ -101,6 +101,14 @@ with tempfile.TemporaryDirectory() as directory, ThreadingHTTPServer(("127.0.0.1
         responses = cli(*entry["args"], data=frames).splitlines()
         init, listing = map(json.loads, responses)
         assert init["result"]["serverInfo"]["name"] == "sky-remote"
+        instructions = init["result"]["instructions"]
+        assert "sky_delegate once" in instructions and "auto-apply" in instructions
+        if client == "codex_cli_rs":
+            assert "functions.exec" in instructions and "No store/load" in instructions
+            assert "isError" in instructions and "SUCCEEDED" in instructions and "exit()" in instructions
+            assert "yield_time_ms" in instructions and "stopping on error" in instructions
+        else:
+            assert "functions." not in instructions and "yield_time_ms" not in instructions
         return {t["name"]: t for t in listing["result"]["tools"]}
 
     codex = advertised_tools("codex_cli_rs")

@@ -129,6 +129,9 @@ with tempfile.TemporaryDirectory() as directory:
     delegate = next(t for t in results[1]["tools"] if t["name"] == "sky_delegate")
     assert delegate["inputSchema"]["properties"]["target"]["enum"] == ["alpha"]
     # Legacy clients omit clientInfo. They still need the Code Mode handoff.
+    instructions = results[0]["instructions"]
+    assert "sky_delegate once" in instructions and "functions.exec" in instructions
+    assert "SUCCEEDED" in instructions and "isError" in instructions and "exit()" in instructions
     assert "same cell" in delegate["description"] and "SUCCEEDED" in delegate["description"]
     assert results[2]["isError"] and results[3]["isError"]
     cli("target-remove", "--target", "alpha")
