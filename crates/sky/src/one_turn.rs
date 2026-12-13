@@ -156,6 +156,8 @@ pub fn run_with_tool_limit(
     };
     if client.economy().lazy_tools {
         tools_arg = crate::model_economy::tools(&tools_arg, messages);
+    } else {
+        crate::model_economy::order_eager_tools(&mut tools_arg);
     }
     crate::model_wire::render_in_place(&mut wire_messages);
     crate::model_names::rename_messages(&mut wire_messages);
