@@ -182,6 +182,8 @@ The following example shows the **arguments** for the `sky_delegate` tool. Repla
 
 Session delegation snapshots only selected files. Its working set is bounded at 2,048 files, 4 MiB per file and 32 MiB total. The worker context has a separate default ceiling of 192,000 bytes. For a CLI job that should also snapshot just the declared files, pass `run --scoped`. [Worker context and model grants](#other-native-commands)
 
+Check snapshots exclude `.git`, including the index. Use checks that read the selected files directly. To check a diff against a reference file with Git, include that file in `check_inputs` and use `git diff --no-index --check -- reference.py search.py` in a check image that provides Git.
+
 Wait for the `sky_delegate` reply. With `state: SUCCEEDED`, inspect the files in the directory named by `candidate` and review the check results. MCP leaves the source project untouched. Windows requires manual transfer after review.
 
 If the client disconnects after the native worker started, reconnect to the same installation. Call `sky_result` with the original project and ID, for example `{"project":"/absolute/path/to/project","request_id":"empty-search-1"}`. The worker can finish and save its receipt after disconnection. The full `sky_result` reply exposes the current `state` and a `final` record when available. After `SUCCEEDED`, read `final.result.candidate` and `final.result.checks`. `sky_status` reports state and `sky_cancel` requests cancellation. Use a new ID when changing the task, scope or checks. Starting another delegation with a new ID can spend a second worker budget.

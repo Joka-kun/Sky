@@ -265,7 +265,7 @@ fn tools(base: &Path, grants: &SessionGrants, client: sky::mcp_server::ClientGui
                                 (
                                     "description",
                                     util::s(
-                                        "Executable check commands in the configured check environment, one command per string, e.g. python3 -m py_compile app.py. Put prose acceptance criteria in task. Commands use argv with POSIX quoting.",
+                                        "Executable check commands in the configured check environment, one command per string, e.g. python3 -m py_compile app.py. The check snapshot excludes .git, so use commands that work without a repository index. Put prose acceptance criteria in task. Commands use argv with POSIX quoting.",
                                     ),
                                 ),
                             ]),

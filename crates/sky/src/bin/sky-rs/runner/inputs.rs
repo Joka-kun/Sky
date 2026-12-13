@@ -37,6 +37,33 @@ pub(super) fn decode_task_stdin(bytes: &[u8]) -> Result<String, String> {
     String::from_utf8(bytes.to_vec()).map_err(|_| "Task input must be valid UTF-8".into())
 }
 
+fn parse_acceptance_check(check: &str) -> Result<Vec<String>, String> {
+    let argv = selection::parse_command(check)?;
+    if argv == ["git", "diff", "--check"] {
+        return Err(
+            "git diff --check requires a Git index, which Sky excludes from the check snapshot. \
+             Check the candidate files directly, or use git diff --no-index --check with two \
+             explicitly selected paths."
+                .into(),
+        );
+    }
+    Ok(argv)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_acceptance_check;
+
+    #[test]
+    fn repository_diff_check_reports_missing_index() {
+        let error = parse_acceptance_check("git diff '--check'").unwrap_err();
+        assert!(error.contains("Sky excludes from the check snapshot"));
+        assert!(error.contains("git diff --no-index --check"));
+        assert!(parse_acceptance_check("git diff --no-index --check -- before after").is_ok());
+        assert!(parse_acceptance_check("python3 -m py_compile app.py").is_ok());
+    }
+}
+
 /// Expand only input-selection options from the exact policy admitted by the parent.
 pub(crate) fn expand_mcp_inputs(opts: &mut Opts) -> Result<(), String> {
     let (path, sha) = match (
@@ -223,7 +250,7 @@ impl Plan {
 
         let commands: Vec<Vec<String>> = checks
             .iter()
-            .map(|check| selection::parse_command(check))
+            .map(|check| parse_acceptance_check(check))
             .collect::<Result<_, _>>()?;
         if engine == Engine::Host {
             for argv in &commands {
