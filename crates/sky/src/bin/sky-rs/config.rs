@@ -698,8 +698,17 @@ fn setup_with_catalog(
     ]))
 }
 
-fn disk_free_bytes(base: &Path) -> Option<u64> {
-    util::available_space(base).ok()
+pub(super) fn report_run_disk(out: &mut JsonValue, free: Option<u64>) -> bool {
+    use sky::admission::MIN_RUN_DISK_BYTES;
+    let ready = free.is_some_and(|bytes| bytes >= MIN_RUN_DISK_BYTES);
+    util::set_field(out, "run_disk_ready", JsonValue::Bool(ready));
+    util::set_field(
+        out,
+        "run_disk_free_bytes",
+        free.map(n).unwrap_or(JsonValue::Null),
+    );
+    util::set_field(out, "run_disk_min_bytes", n(MIN_RUN_DISK_BYTES));
+    ready
 }
 
 fn probe_model(base: &Path, config: &ConfigFile) -> Result<(), String> {
@@ -795,7 +804,6 @@ pub fn doctor(base: &Path, opts: &Opts) -> Result<(JsonValue, i32), String> {
     } else {
         std::env::var_os(&config.api_key_env).is_some_and(|value| !value.is_empty())
     };
-    let free = disk_free_bytes(base);
     let mut out = obj(vec![
         ("ok", JsonValue::Bool(true)),
         ("version", s(VERSION)),
@@ -827,17 +835,8 @@ pub fn doctor(base: &Path, opts: &Opts) -> Result<(JsonValue, i32), String> {
         ("model_route", s("not_checked")),
         ("model_probe_attempts", n(0)),
         ("container_cleanup_verified", JsonValue::Null),
-        (
-            "run_disk_ready",
-            JsonValue::Bool(free.map(|b| b >= 5 * 1024 * 1024 * 1024).unwrap_or(false)),
-        ),
-        (
-            "run_disk_free_bytes",
-            free.map(n).unwrap_or(JsonValue::Null),
-        ),
-        ("run_disk_min_bytes", n(5 * 1024 * 1024 * 1024)),
     ]);
-    let mut ok = free.is_some_and(|bytes| bytes >= 5 * 1024 * 1024 * 1024);
+    let mut ok = report_run_disk(&mut out, util::available_space(base).ok());
     let selected = installed.as_deref().unwrap_or("");
     if let Err(error) = check_isolation(base, selected) {
         ok = false;
@@ -971,6 +970,31 @@ pub fn set_output_tokens(base: &Path, opts: &Opts) -> Result<JsonValue, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn run_disk_report_matches_admission_including_unknown_space() {
+        let minimum = sky::admission::MIN_RUN_DISK_BYTES;
+        for (free, ready) in [
+            (None, false),
+            (Some(minimum - 1), false),
+            (Some(minimum), true),
+        ] {
+            let mut out = obj(vec![]);
+            assert_eq!(report_run_disk(&mut out, free), ready);
+            assert_eq!(
+                out.get("run_disk_ready").and_then(JsonValue::as_bool),
+                Some(ready)
+            );
+            assert_eq!(
+                out.get("run_disk_min_bytes").and_then(JsonValue::as_u64),
+                Some(minimum)
+            );
+            assert_eq!(
+                out.get("run_disk_free_bytes"),
+                Some(&free.map(n).unwrap_or(JsonValue::Null))
+            );
+        }
+    }
 
     #[test]
     fn chatgpt_setup_reports_credentials_saved_by_first_session() {

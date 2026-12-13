@@ -84,7 +84,10 @@ with tempfile.TemporaryDirectory() as directory, ThreadingHTTPServer(("127.0.0.1
             args.remote_base, "--policy-sha256", pin, "--controller")
     cli("remote-check", "--target", "invalid", ok=False)
     assert not seen
-    assert json.loads(cli("remote-check", "--target", "valid"))["controller"]
+    report = json.loads(cli("remote-check", "--target", "valid"))
+    assert report["controller"] and report["ok"] and report["run_disk_ready"]
+    assert report["run_disk_free_bytes"] >= report["run_disk_min_bytes"] == 5 * 1024**3
+    assert not seen
     config = tomllib.loads(cli("remote-config", "--target", "valid", "--codex"))
     entry = config["mcp_servers"]["sky_remote"]
     assert "env_vars" not in entry

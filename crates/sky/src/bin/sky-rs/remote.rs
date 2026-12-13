@@ -206,7 +206,16 @@ pub fn command(cmd: &str, base: &Path, opts: &Opts) -> Result<i32, String> {
             controller::call(base, &targets[key], tool, args, Default::default())?
         }
     };
-    let failed = cmd == "remote-run" && get_str(&result, "state") != Some("SUCCEEDED");
+    let failed = match cmd {
+        "remote-run" => get_str(&result, "state") != Some("SUCCEEDED"),
+        "remote-check" => {
+            if result.get("run_disk_ready").is_none() {
+                return Err("Update the SSH runner to check remote disk space".into());
+            }
+            result.get("ok").and_then(Value::as_bool) != Some(true)
+        }
+        _ => false,
+    };
     super::print_json(&result);
     Ok(if failed { 1 } else { 0 })
 }

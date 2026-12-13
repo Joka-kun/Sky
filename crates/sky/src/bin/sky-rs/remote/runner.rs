@@ -109,14 +109,24 @@ pub fn run(base: &Path, opts: &Opts) -> Result<i32, String> {
     let result = match tool.as_str() {
         "sky_policy" => {
             client.tool("sky_policy", obj(vec![]))?;
-            Ok(obj(vec![
-                ("ok", Value::Bool(true)),
+            let mut report = obj(vec![
                 ("policy_sha256", s(sha)),
                 ("engine", policy.get("engine").unwrap().clone()),
                 ("model", s(model)),
                 ("controller", Value::Bool(relay)),
                 ("version", s(crate::VERSION)),
-            ]))
+            ]);
+            let free = util::available_space(base).ok();
+            let ready = config::report_run_disk(&mut report, free);
+            util::set_field(&mut report, "ok", Value::Bool(ready));
+            if !ready {
+                let reason = match free {
+                    Some(_) => "Insufficient free space on the remote installation volume",
+                    None => "Cannot measure free space on the remote installation volume",
+                };
+                util::set_field(&mut report, "error", s(reason));
+            }
+            Ok(report)
         }
         "sky_status" | "sky_result" | "sky_cancel" => client.tool(&tool, args.clone()),
         "sky_delegate" => delegate(&mut client, args, &cancel),
