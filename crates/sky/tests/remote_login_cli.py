@@ -115,7 +115,10 @@ with tempfile.TemporaryDirectory() as directory:
     output = subprocess.run([server["command"], *server["args"]], input=rows, env=env,
                             capture_output=True, text=True, timeout=10, check=True)
     results = [json.loads(row)["result"] for row in output.stdout.splitlines()]
-    assert results[1]["tools"][0]["inputSchema"]["properties"]["target"]["enum"] == ["alpha"]
+    delegate = next(t for t in results[1]["tools"] if t["name"] == "sky_delegate")
+    assert delegate["inputSchema"]["properties"]["target"]["enum"] == ["alpha"]
+    # Legacy clients omit clientInfo. They still need the Code Mode handoff.
+    assert "same cell" in delegate["description"] and "SUCCEEDED" in delegate["description"]
     assert results[2]["isError"] and results[3]["isError"]
     cli("target-remove", "--target", "alpha")
     assert sorted(cli("target-list")) == ["beta"]
