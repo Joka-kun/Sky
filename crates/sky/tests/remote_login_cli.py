@@ -61,6 +61,17 @@ with tempfile.TemporaryDirectory() as directory:
     binary = DIST
     base = root / "install"
     binary = cli("install", "--prefix", base)["command"]
+    # A server-managed provider must work immediately after install, without
+    # a local model, provider environment, setup or a pre-existing runtime.
+    assert cli("target-list") == {}
+    cli("target-add", "--target", "server", "--host", "fixture", "--remote-base",
+        "/srv/sky", "--policy-sha256", "a" * 64)
+    assert list(cli("target-list")) == ["server"]
+    entry = cli("remote-config", "--target", "server")["mcpServers"]["sky_remote"]
+    assert entry["command"] == binary and "server" in entry["args"]
+    assert not (base / "config.json").exists()
+    cli("target-remove", "--target", "server")
+    assert cli("target-list") == {}
     for provider in ["chatgpt", "google"]:
         headless(provider)
     assert not (base / "auth/chatgpt.json").exists()

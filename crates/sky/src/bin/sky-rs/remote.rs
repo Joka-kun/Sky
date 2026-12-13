@@ -128,6 +128,9 @@ pub fn command(cmd: &str, base: &Path, opts: &Opts) -> Result<i32, String> {
                     ("policy_sha256", required("policy-sha256")?),
                 ]);
                 Target::parse(&row)?;
+                // A server-side provider needs no local setup. The first target
+                // can therefore be the first file in this installation's runtime.
+                util::ensure_dir(&base.join("runtime"), 0o700)?;
                 util::set_field(&mut registry, key, row);
             } else {
                 if registry.get(key).is_none() {
