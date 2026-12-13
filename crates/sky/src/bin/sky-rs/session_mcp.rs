@@ -233,16 +233,29 @@ fn tools(base: &Path, grants: &SessionGrants, client: sky::mcp_server::ClientGui
                                 ("maxLength", util::n(selection::MAX_TASK_CHARS as u64)),
                                 (
                                     "description",
-                                    util::s(
-                                        "Describe the goal briefly. Put longer instructions in a selected read-only file and reference its path.",
-                                    ),
+                                    util::s(format!(
+                                        "Describe the goal in 1-{} Unicode characters. Put longer instructions in a selected read-only file and reference its path.",
+                                        selection::MAX_TASK_CHARS
+                                    )),
                                 ),
                             ]),
                         ),
                         ("project", string),
                         ("read", paths.clone()),
                         ("write", paths.clone()),
-                        ("create", paths.clone()),
+                        (
+                            "create",
+                            util::obj(vec![
+                                ("type", util::s("array")),
+                                ("items", util::obj(vec![("type", util::s("string"))])),
+                                (
+                                    "description",
+                                    util::s(
+                                        "New paths only. Each parent must exist and contain an existing read, write, or check_inputs file, directly or in a subdirectory.",
+                                    ),
+                                ),
+                            ]),
+                        ),
                         ("check_inputs", paths.clone()),
                         (
                             "return_file",
@@ -277,7 +290,14 @@ fn tools(base: &Path, grants: &SessionGrants, client: sky::mcp_server::ClientGui
                                 ("minimum", util::n(1)),
                                 ("maximum", util::n(grants.context_ceiling)),
                                 ("default", util::n(grants.default_context())),
-                                ("description", util::s("Worker context limit in bytes.")),
+                                (
+                                    "description",
+                                    util::s(format!(
+                                        "Worker context in bytes, from 1 to {}. Defaults to {}.",
+                                        grants.context_ceiling,
+                                        grants.default_context()
+                                    )),
+                                ),
                             ]),
                         ),
                     ]);
@@ -550,6 +570,21 @@ fn content(result: Result<JsonValue, String>, compact_receipt: bool) -> JsonValu
         ("isError", JsonValue::Bool(true)),
     ])
 }
+
+const SESSION_JOB_LIMIT: usize = 64;
+
+fn capacity_error(active: bool, new_key: bool, jobs: usize) -> Option<String> {
+    if new_key && jobs >= SESSION_JOB_LIMIT {
+        Some(format!(
+            "Session job budget exhausted ({SESSION_JOB_LIMIT} distinct request keys)"
+        ))
+    } else if active {
+        Some("Session busy. Retry when the active Sky job finishes.".into())
+    } else {
+        None
+    }
+}
+
 fn terminal(result: &JsonValue) -> bool {
     matches!(
         result.get("state").and_then(JsonValue::as_str),
@@ -816,8 +851,11 @@ pub fn serve(base: &Path, opts: &Opts) -> Result<i32, String> {
                     if !locked {
                         return start_replay(request, None, &mut waiters, &mut replays);
                     }
-                    let at_capacity = jobs.values().any(|j| j.active.load(Ordering::Acquire))
-                        || (!jobs.contains_key(&key) && jobs.len() >= 64);
+                    let admission_error = capacity_error(
+                        jobs.values().any(|j| j.active.load(Ordering::Acquire)),
+                        !jobs.contains_key(&key),
+                        jobs.len(),
+                    );
                     let mut conn = if let Some(reg) = existing {
                         if !delegate {
                             return saved_tool(&reg, name, &worker_args).map(Some);
@@ -844,16 +882,16 @@ pub fn serve(base: &Path, opts: &Opts) -> Result<i32, String> {
                             }
                             Err(error) => return Err(error),
                         }
-                        if at_capacity {
-                            return Err("Session job budget exhausted".into());
+                        if let Some(error) = admission_error {
+                            return Err(error);
                         }
                         conn
                     } else {
                         if !delegate {
                             return Err("Unknown request ID".into());
                         }
-                        if at_capacity {
-                            return Err("Session job budget exhausted".into());
+                        if let Some(error) = admission_error {
+                            return Err(error);
                         }
                         // Pin the already resolved project, even if an input alias changes concurrently.
                         let mut canonical = args.clone();
@@ -1020,8 +1058,39 @@ mod tests {
                     Some(&util::strings(&["granted".into()]))
                 );
             }
+            let task = properties.get("task").unwrap();
+            assert_eq!(task.get("minLength").unwrap().as_u64(), Some(1));
+            assert_eq!(
+                task.get("maxLength").unwrap().as_u64(),
+                Some(selection::MAX_TASK_CHARS as u64)
+            );
+            assert!(
+                task.get("description")
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .contains(&selection::MAX_TASK_CHARS.to_string())
+            );
+            let create = properties.get("create").unwrap();
+            assert!(
+                create
+                    .get("description")
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .contains("check_inputs")
+            );
             let limit = properties.get("max_context_bytes").unwrap();
+            assert_eq!(limit.get("minimum").unwrap().as_u64(), Some(1));
             assert_eq!(limit.get("maximum").unwrap().as_u64(), Some(ceiling));
+            assert!(
+                limit
+                    .get("description")
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .contains(&ceiling.to_string())
+            );
             assert_eq!(
                 limit.get("default").unwrap().as_u64(),
                 Some(192_000.min(ceiling))
@@ -1053,6 +1122,20 @@ mod tests {
                 grants
                     .authorize(&util::obj(vec![]), grants.default_context())
                     .is_ok()
+            );
+        }
+    }
+
+    #[test]
+    fn capacity_errors_distinguish_busy_from_exhausted() {
+        assert_eq!(capacity_error(false, true, SESSION_JOB_LIMIT - 1), None);
+        assert_eq!(capacity_error(false, false, SESSION_JOB_LIMIT), None);
+        assert!(capacity_error(true, true, 1).unwrap().contains("busy"));
+        for active in [false, true] {
+            assert!(
+                capacity_error(active, true, SESSION_JOB_LIMIT)
+                    .unwrap()
+                    .contains("budget exhausted")
             );
         }
     }
