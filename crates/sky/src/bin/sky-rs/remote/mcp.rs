@@ -11,17 +11,17 @@ struct Active {
     handle: thread::JoinHandle<()>,
 }
 
-const REMOTE_INSTRUCTIONS: &str = "Call sky_delegate once. Reference an existing brief in one sentence, keeping extra user constraints. No polling or auto-apply.";
+const REMOTE_INSTRUCTIONS: &str = "Call sky_delegate once. If a brief exists, send only 'Follow <path>' plus missing constraints. Never auto-apply.";
+const EXEC_MS: u64 = sky::mcp_server::TERMINAL_TOOL_TIMEOUT_SECONDS * 1000;
 
 fn instructions(guide: ClientGuide) -> String {
     if guide == ClientGuide::Native {
         return REMOTE_INSTRUCTIONS.into();
     }
-    let ms = sky::mcp_server::TERMINAL_TOOL_TIMEOUT_SECONDS * 1000;
     format!(
         "{REMOTE_INSTRUCTIONS} Use one concise functions.exec for Sky and all requested follow-ups:\n\
-         // @exec: {{\"yield_time_ms\": {ms}}}\n\
-         Await Sky as r. If r.isError || JSON.parse(r.content[0].text).state!=='SUCCEEDED', print r and exit(). \
+         // @exec: {{\"yield_time_ms\": {EXEC_MS}}}\n\
+         Await r. If r.isError || JSON.parse(r.content[0].text).state!=='SUCCEEDED', print r and exit(). \
          Then await explicit follow-ups in order, stopping on error. Print only last result or first failure. No store/load."
     )
 }
@@ -30,12 +30,12 @@ fn tools(targets: &BTreeMap<String, Target>, guide: ClientGuide) -> Value {
     let names = util::strings(&targets.keys().cloned().collect::<Vec<_>>());
     let delegate = match guide {
         ClientGuide::Codex => format!(
-            "Pinned SSH. Start functions.exec with // @exec: {{\"yield_time_ms\": {}}}. \
+            "Pinned SSH. Never auto-apply. Start functions.exec with:\n\
+             // @exec: {{\"yield_time_ms\": {EXEC_MS}}}\n\
              Await SUCCEEDED without polling. Chain requested follow-ups in the same cell, stopping on error. \
              If yielded, use functions.wait.",
-            sky::mcp_server::TERMINAL_TOOL_TIMEOUT_SECONDS * 1000
         ),
-        ClientGuide::Native => "Run one pinned SSH task without polling. Review the SUCCEEDED receipt before any requested follow-up.".into(),
+        ClientGuide::Native => "Run one pinned SSH task without polling. Review the SUCCEEDED receipt. Never auto-apply.".into(),
     };
     let mut list = Vec::new();
     for (name, description) in [

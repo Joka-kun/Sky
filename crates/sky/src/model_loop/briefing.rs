@@ -141,7 +141,7 @@ pub(super) fn compile_briefing_messages(
         system_instructions.push('\n');
         system_instructions.push_str(crate::model_economy::INPUT_CATALOG_GUIDANCE);
     }
-    system_instructions.push_str("\nBefore submitting, compare the proposed result with each requirement in the brief, including edge cases. A passing check may cover only part of the task.");
+    system_instructions.push_str("\nBefore submitting, check each requirement against your actual edits. Verify edge cases, units and calculations independently. Where evidence is requested, cite only what directly supports each claim. Passing checks alone may be insufficient.");
     let system_msg = JsonValue::Object(vec![
         ("role".to_string(), JsonValue::String("system".to_string())),
         (

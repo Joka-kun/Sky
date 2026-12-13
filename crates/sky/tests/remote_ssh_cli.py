@@ -103,6 +103,7 @@ with tempfile.TemporaryDirectory() as directory, ThreadingHTTPServer(("127.0.0.1
         assert init["result"]["serverInfo"]["name"] == "sky-remote"
         instructions = init["result"]["instructions"]
         assert "sky_delegate once" in instructions and "auto-apply" in instructions
+        assert "missing constraints" in instructions
         if client == "codex_cli_rs":
             assert "functions.exec" in instructions and "No store/load" in instructions
             assert "isError" in instructions and "SUCCEEDED" in instructions and "exit()" in instructions
@@ -122,6 +123,8 @@ with tempfile.TemporaryDirectory() as directory, ThreadingHTTPServer(("127.0.0.1
     guide = codex["sky_delegate"]["description"]
     assert "yield_time_ms" in guide and "same cell" in guide and "stopping on error" in guide
     assert "SUCCEEDED" in guide and "without polling" in guide
+    for catalog in (codex, native):
+        assert "Never auto-apply" in catalog["sky_delegate"]["description"]
     assert "functions.exec" not in native["sky_delegate"]["description"]
     assert not seen
 
