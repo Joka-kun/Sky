@@ -91,6 +91,32 @@ with tempfile.TemporaryDirectory() as directory, ThreadingHTTPServer(("127.0.0.1
     config = tomllib.loads(cli("remote-config", "--target", "valid", "--codex"))
     entry = config["mcp_servers"]["sky_remote"]
     assert "env_vars" not in entry
+
+    def advertised_tools(client):
+        requests = [
+            {"id": 1, "method": "initialize", "params": {"clientInfo": {"name": client, "version": "1"}}},
+            {"id": 2, "method": "tools/list", "params": {}},
+        ]
+        frames = "".join(json.dumps(dict(r, jsonrpc="2.0")) + "\n" for r in requests)
+        responses = cli(*entry["args"], data=frames).splitlines()
+        init, listing = map(json.loads, responses)
+        assert init["result"]["serverInfo"]["name"] == "sky-remote"
+        return {t["name"]: t for t in listing["result"]["tools"]}
+
+    codex = advertised_tools("codex_cli_rs")
+    native = advertised_tools("other-client")
+    assert codex.keys() == native.keys() == {"sky_delegate", "sky_result", "sky_status", "sky_cancel"}
+    for name in codex:
+        assert codex[name]["inputSchema"] == native[name]["inputSchema"]
+        assert codex[name]["inputSchema"]["properties"]["target"]["enum"] == ["valid"]
+        if name != "sky_delegate":
+            assert codex[name] == native[name]
+    guide = codex["sky_delegate"]["description"]
+    assert "yield_time_ms" in guide and "same cell" in guide and "stopping on error" in guide
+    assert "SUCCEEDED" in guide and "without polling" in guide
+    assert "functions.exec" not in native["sky_delegate"]["description"]
+    assert not seen
+
     with subprocess.Popen([entry["command"], *entry["args"]], env=env, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, text=True) as p:
         def send(i, method, **params):

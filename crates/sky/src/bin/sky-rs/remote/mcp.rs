@@ -1,5 +1,6 @@
 //! Explicit target list is the MCP authority. Hold a snapshot until restart.
 use super::*;
+use sky::mcp_server::ClientGuide;
 use sky::mcp_server::rpc::{error_response, parse_frame, read_frame, result_response};
 use std::{collections::BTreeMap, io, thread};
 struct Active {
@@ -8,18 +9,24 @@ struct Active {
     control: controller::Control,
     handle: thread::JoinHandle<()>,
 }
-fn tools(targets: &BTreeMap<String, Target>) -> Value {
+fn tools(targets: &BTreeMap<String, Target>, guide: ClientGuide) -> Value {
     let names = util::strings(&targets.keys().cloned().collect::<Vec<_>>());
+    // The SSH runner already waits for completion and fetches the receipt.
+    let delegate = guide.terminal(
+        "Run one task on a pinned SSH target. Reference an existing project brief instead of copying it. \
+         This call waits and returns the terminal receipt. On SUCCEEDED, use it directly without polling or fetching it again. \
+         Review the candidate. Never apply automatically.",
+    );
     let mut list = Vec::new();
     for (name, description) in [
+        ("sky_delegate", delegate.as_str()),
         (
-            "sky_delegate",
-            "Run one task on a pinned SSH target. Wait for state SUCCEEDED and review the remote candidate. Never apply automatically.",
+            "sky_status",
+            "Check an outstanding SSH job by its original target and request_id.",
         ),
-        ("sky_status", "Read job status on a pinned SSH target."),
         (
             "sky_result",
-            "Read the completed job receipt on a pinned SSH target.",
+            "Recover a missing SSH receipt using the original target and request_id. Do not resubmit.",
         ),
         (
             "sky_cancel",
@@ -131,7 +138,7 @@ pub fn serve(base: &Path, opts: &Opts) -> Result<i32, String> {
     let targets = selected(base, opts)?;
     let mut active = BTreeMap::<String, Active>::new();
     let mut reader = io::stdin().lock();
-    let mut initialized = false;
+    let mut client_guide = None;
     while let Ok(Some(frame)) = read_frame(&mut reader) {
         active.retain(|_, job| !job.handle.is_finished());
         let req = match parse_frame(&frame) {
@@ -156,7 +163,7 @@ pub fn serve(base: &Path, opts: &Opts) -> Result<i32, String> {
         };
         let result = match req.method.as_str() {
             "initialize" => {
-                initialized = true;
+                client_guide.get_or_insert_with(|| ClientGuide::from_initialize(&req.params));
                 result_response(
                     id,
                     obj(vec![
@@ -178,9 +185,9 @@ pub fn serve(base: &Path, opts: &Opts) -> Result<i32, String> {
                     ]),
                 )
             }
-            _ if !initialized => error_response(id, -32600, "Initialize first"),
+            _ if client_guide.is_none() => error_response(id, -32600, "Initialize first"),
             "ping" => result_response(id, obj(vec![])),
-            "tools/list" => result_response(id, tools(&targets)),
+            "tools/list" => result_response(id, tools(&targets, client_guide.unwrap())),
             "tools/call" => {
                 let reply = match call(base, &targets, &mut active, &id, &req.params) {
                     Ok(None) => continue,
