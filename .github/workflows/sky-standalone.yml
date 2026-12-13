@@ -5,6 +5,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 jobs:
   build:
     timeout-minutes: 20
@@ -68,11 +69,25 @@ jobs:
         env:
           PLATFORM: ${{ matrix.platform }}
           BINARY: ${{ matrix.binary }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           for previous in 4.9 4.9.1 4.9.2; do
-            archive="$RUNNER_TEMP/sky-native-0.1.0-beta.${previous}-$PLATFORM.tar.gz"
-            curl --fail --location --silent --show-error --retry 3 "https://github.com/teo-nex/Sky/releases/download/v0.1.0-beta.${previous}/${archive##*/}" -o "$archive"
-            python -B scripts/ci/upgrade.py "$archive" "$RUNNER_TEMP/sky-native-smoke/installed/bin/$BINARY"
+            name="sky-native-0.1.0-beta.${previous}-$PLATFORM.tar.gz"
+            archive="$RUNNER_TEMP/$name"
+            url="https://github.com/teo-nex/Sky/releases/download/v0.1.0-beta.${previous}/$name"
+            if ! curl --fail --location --silent --show-error --retry 2 --max-time 40 "$url" -o "$archive"; then
+              # The release CDN can return 503. The two recent patch builds also
+              # have retained Actions artifacts. Both paths use the same SHA pins.
+              case "$previous" in
+                4.9.1) run_id=48903356297 ;;
+                4.9.2) run_id=48908013227 ;;
+                *) exit 1 ;;
+              esac
+              previous_dir="$RUNNER_TEMP/sky-previous-$previous"
+              gh run download "$run_id" --repo teo-nex/Sky --name "sky-$PLATFORM" --dir "$previous_dir"
+              archive="$previous_dir/$name"
+            fi
+            env -u GH_TOKEN python -B scripts/ci/upgrade.py "$archive" "$RUNNER_TEMP/sky-native-smoke/installed/bin/$BINARY"
           done
       - name: Run installed CLI and MCP task smoke
         shell: bash
