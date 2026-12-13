@@ -66,8 +66,7 @@ impl Run<'_> {
             cancel_path,
             ..
         } = self;
-        let Plan { base, config, .. } = &self.plan;
-        let engine = self.plan.engine;
+        let config = &self.plan.config;
         let run_deadline = self.deadline();
         let (worker_config, bridge) = match route {
             Route::Relay => {
@@ -77,7 +76,7 @@ impl Run<'_> {
                 worker.api_key_env = "SKY_WORKER_ROUTE_TOKEN".into();
                 (worker, Some(bridge))
             }
-            Route::Provider(worker, bridge) => (worker, bridge),
+            Route::Provider(worker, bridge) => (*worker, bridge),
         };
         util::write_new_unsynced(
             &run.join("config.json"),
@@ -94,10 +93,8 @@ impl Run<'_> {
         spawn_worker(
             run,
             trace,
-            &config.api_key_env,
+            &self.plan,
             bridge.as_ref(),
-            engine,
-            base,
             cancel_path.as_deref(),
             run_deadline,
         )
@@ -139,13 +136,14 @@ pub(super) fn configured_python(base: &Path) -> Result<Option<PathBuf>, String> 
 fn spawn_worker(
     run: &Path,
     events: &Path,
-    key_env: &str,
+    plan: &Plan,
     bridge: Option<&crate::provider::Bridge>,
-    engine: Engine,
-    base: &Path,
     external_cancel: Option<&Path>,
     deadline: Instant,
 ) -> Result<WorkerExit, String> {
+    let key_env = plan.config.api_key_env.as_str();
+    let engine = plan.engine;
+    let base = &plan.base;
     if Instant::now() >= deadline {
         return Ok(WorkerExit::TimedOut);
     }

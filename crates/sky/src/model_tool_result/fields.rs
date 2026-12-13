@@ -49,8 +49,8 @@ pub fn pr_object<'a>(
         if !found {
             return Err(PROTOCOL_ERROR);
         }
-        for j in (i + 1)..entries.len() {
-            if k1 == entries[j].0.as_str() {
+        for other in &entries[i + 1..] {
+            if k1 == other.0.as_str() {
                 return Err(PROTOCOL_ERROR);
             }
         }
@@ -144,8 +144,8 @@ pub fn pr_public_checks(public_checks: &[String], max_bytes: usize) -> Result<()
                 return Err(PROTOCOL_ERROR);
             }
         }
-        for j in (i + 1)..public_checks.len() {
-            if c1 == public_checks[j].as_str() {
+        for other in &public_checks[i + 1..] {
+            if c1 == other.as_str() {
                 return Err(PROTOCOL_ERROR);
             }
         }

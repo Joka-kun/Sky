@@ -1045,8 +1045,8 @@ pub fn validate_resume_arguments(
     match name {
         "code_read" => {
             // path plus either a bounded continuation or optional line range.
-            for i in 0..count {
-                match keys[i] {
+            for &key in &keys[..count] {
+                match key {
                     "cursor" | "end" | "path" | "start" => {}
                     _ => return Err(INVALID_ARGUMENT),
                 }
@@ -1086,8 +1086,8 @@ pub fn validate_resume_arguments(
         }
         "code_search" => {
             // query required nonempty string, conservatively <=4000 raw encoded value bytes; path optional string; ONLY query/path.
-            for i in 0..count {
-                match keys[i] {
+            for &key in &keys[..count] {
+                match key {
                     "path" | "query" => {}
                     _ => return Err(INVALID_ARGUMENT),
                 }
@@ -1120,8 +1120,8 @@ pub fn validate_resume_arguments(
         }
         "code_change" => {
             // action create|replace|delete; path and new REQUIRED strings; old optional create/delete, REQUIRED nonempty replace; delete new exactly empty. ONLY action/new/old/path.
-            for i in 0..count {
-                match keys[i] {
+            for &key in &keys[..count] {
+                match key {
                     "action" | "new" | "old" | "path" => {}
                     _ => return Err(INVALID_ARGUMENT),
                 }
@@ -1188,8 +1188,8 @@ pub fn validate_resume_arguments(
         }
         "code_task" => {
             // action status|diff|finish|request_context|blocked; text optional status/diff/finish, required nonempty handoffs; ONLY action/text, no offset.
-            for i in 0..count {
-                match keys[i] {
+            for &key in &keys[..count] {
+                match key {
                     "action" | "text" => {}
                     _ => return Err(INVALID_ARGUMENT),
                 }

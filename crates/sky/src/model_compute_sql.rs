@@ -195,7 +195,8 @@ fn register_math(db: &Connection) -> rusqlite::Result<()> {
     let flags = FunctionFlags::SQLITE_UTF8
         | FunctionFlags::SQLITE_DETERMINISTIC
         | FunctionFlags::SQLITE_INNOCUOUS;
-    let unary: &[(&str, fn(f64) -> f64)] = &[
+    type UnaryFunction = fn(f64) -> f64;
+    let unary: &[(&str, UnaryFunction)] = &[
         ("sqrt", f64::sqrt),
         ("sin", f64::sin),
         ("cos", f64::cos),

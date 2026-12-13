@@ -364,11 +364,11 @@ fn add_ancestors(relative_path: &str, set: &mut BTreeSet<String>) {
         return;
     }
     let mut current = String::new();
-    for i in 0..segments.len() - 1 {
+    for segment in &segments[..segments.len() - 1] {
         if !current.is_empty() {
             current.push('/');
         }
-        current.push_str(segments[i]);
+        current.push_str(segment);
         set.insert(current.clone());
     }
 }

@@ -65,7 +65,7 @@ struct Plan {
 
 enum Route {
     Relay,
-    Provider(config::ConfigFile, Option<Bridge>),
+    Provider(Box<config::ConfigFile>, Option<Bridge>),
 }
 
 struct Run<'a> {
@@ -92,7 +92,7 @@ pub fn run(base: &Path, opts: &Opts) -> Result<(JsonValue, i32), String> {
         Route::Relay
     } else {
         let (worker, bridge) = plan.config.worker_route(&plan.base)?;
-        Route::Provider(worker, bridge)
+        Route::Provider(Box::new(worker), bridge)
     };
     let active = Run::start(plan, opts, started)?;
     let outcome = active.execute(route);

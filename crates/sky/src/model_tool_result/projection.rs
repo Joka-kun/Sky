@@ -97,13 +97,14 @@ pub fn project(
             let command_val = pr_field(fields, "command")?.clone();
             let revision_val = pr_field(fields, "revision")?.clone();
             let capability_val = pr_field(fields, "capability")?.clone();
-            let mut out = Vec::with_capacity(6);
-            out.push(("id".to_string(), id_val));
-            out.push(("ok".to_string(), ok_ret));
-            out.push(("code".to_string(), code_val));
-            out.push(("command".to_string(), command_val));
-            out.push(("revision".to_string(), revision_val));
-            out.push(("capability".to_string(), capability_val));
+            let out = vec![
+                ("id".to_string(), id_val),
+                ("ok".to_string(), ok_ret),
+                ("code".to_string(), code_val),
+                ("command".to_string(), command_val),
+                ("revision".to_string(), revision_val),
+                ("capability".to_string(), capability_val),
+            ];
             return Ok(JsonValue::Object(out));
         }
         let hint = trusted_error_hint(
@@ -149,10 +150,11 @@ pub fn project(
             }
             pub_receipts.push(JsonValue::Object(summary));
         }
-        let mut out = Vec::with_capacity(3);
-        out.push(("id".to_string(), id_val));
-        out.push(("ok".to_string(), ok_ret));
-        out.push(("checks".to_string(), JsonValue::Array(pub_receipts)));
+        let out = vec![
+            ("id".to_string(), id_val),
+            ("ok".to_string(), ok_ret),
+            ("checks".to_string(), JsonValue::Array(pub_receipts)),
+        ];
         return Ok(JsonValue::Object(out));
     }
     Ok(result.clone())

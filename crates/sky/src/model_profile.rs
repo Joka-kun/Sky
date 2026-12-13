@@ -108,8 +108,8 @@ pub fn parse(text: &str) -> Result<crate::model_client::Config, &'static str> {
         if val_i == default_reasoning {
             found_default = true;
         }
-        for j in (i + 1)..count {
-            let val_j = allowed_reasoning[j].as_str().ok_or(INVALID_PROFILE)?;
+        for other in &allowed_reasoning[i + 1..count] {
+            let val_j = other.as_str().ok_or(INVALID_PROFILE)?;
             if val_i == val_j {
                 return Err(INVALID_PROFILE);
             }

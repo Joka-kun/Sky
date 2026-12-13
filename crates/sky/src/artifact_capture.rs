@@ -225,14 +225,8 @@ pub(crate) fn capture_with_expected(
                         && ino == exp.inode
                         && mode == exp.mode
                         && size == exp.bytes.len() as u64
-                        && crate::revision::hash_cache_probe_parts(
-                            dev,
-                            ino,
-                            size,
-                            mt,
-                            mtn,
-                            ct,
-                            ctn,
+                        && crate::revision::hash_cache_probe(
+                            (dev, ino, size, mt, mtn, ct, ctn),
                             &exp.sha256,
                         )
                     {

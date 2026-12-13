@@ -135,7 +135,7 @@ impl<'borrow, 'root> NativeRuntimeOwner<'borrow, 'root> {
                     JsonValue::String("NATIVE_FAILURE_UNKNOWN".to_string())
                 } else if s
                     .bytes()
-                    .all(|b: u8| (b'A'..=b'Z').contains(&b) || b.is_ascii_digit() || b == b'_')
+                    .all(|b: u8| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
                 {
                     JsonValue::String(s.to_string())
                 } else {
@@ -212,15 +212,16 @@ impl<'borrow, 'root> NativeRuntimeOwner<'borrow, 'root> {
             entry_records.push(JsonValue::Object(record));
         }
 
-        let mut root_obj = Vec::new();
-        root_obj.push((
-            "schema_version".to_string(),
-            JsonValue::Number("1".to_string()),
-        ));
-        root_obj.push(("execution_authority".to_string(), JsonValue::Bool(false)));
-        root_obj.push(("vm_quiescence_proved".to_string(), JsonValue::Bool(false)));
-        root_obj.push(("truncated".to_string(), JsonValue::Bool(truncated)));
-        root_obj.push(("entries".to_string(), JsonValue::Array(entry_records)));
+        let root_obj = vec![
+            (
+                "schema_version".to_string(),
+                JsonValue::Number("1".to_string()),
+            ),
+            ("execution_authority".to_string(), JsonValue::Bool(false)),
+            ("vm_quiescence_proved".to_string(), JsonValue::Bool(false)),
+            ("truncated".to_string(), JsonValue::Bool(truncated)),
+            ("entries".to_string(), JsonValue::Array(entry_records)),
+        ];
 
         let diag_val = JsonValue::Object(root_obj);
         let diag_str = crate::json::stringify(&diag_val);

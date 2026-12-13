@@ -256,25 +256,26 @@ impl<'supervisor, 'roots> Tools<'supervisor, 'roots> {
             None => JsonValue::Null,
         };
 
-        let mut cmd_obj = Vec::new();
-        cmd_obj.push(("exit_code".to_string(), exit_code_val));
-        cmd_obj.push(("timed_out".to_string(), JsonValue::Bool(receipt.timed_out)));
-        cmd_obj.push((
-            "wall_seconds".to_string(),
-            JsonValue::Number(receipt.wall_seconds.to_string()),
-        ));
-        cmd_obj.push((
-            "stdout".to_string(),
-            JsonValue::String(receipt.stdout.clone()),
-        ));
-        cmd_obj.push((
-            "stderr".to_string(),
-            JsonValue::String(receipt.stderr.clone()),
-        ));
-        cmd_obj.push((
-            "output_truncated".to_string(),
-            JsonValue::Bool(receipt.output_truncated),
-        ));
+        let cmd_obj = vec![
+            ("exit_code".to_string(), exit_code_val),
+            ("timed_out".to_string(), JsonValue::Bool(receipt.timed_out)),
+            (
+                "wall_seconds".to_string(),
+                JsonValue::Number(receipt.wall_seconds.to_string()),
+            ),
+            (
+                "stdout".to_string(),
+                JsonValue::String(receipt.stdout.clone()),
+            ),
+            (
+                "stderr".to_string(),
+                JsonValue::String(receipt.stderr.clone()),
+            ),
+            (
+                "output_truncated".to_string(),
+                JsonValue::Bool(receipt.output_truncated),
+            ),
+        ];
         let command_val = JsonValue::Object(cmd_obj);
 
         let mut fields = Vec::new();

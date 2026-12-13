@@ -151,11 +151,7 @@ impl ProtectedNativeChecks {
         let receipt = crate::model_cli_runtime::run_protected_check_native(
             prepared,
             &context,
-            self.profile.host_stage(),
-            self.profile.journal(),
-            self.profile.home(),
-            self.profile.capacity(),
-            self.profile.seccomp_digest(),
+            &self.profile,
             cancel,
         )?;
         self.poisoned = false;

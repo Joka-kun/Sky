@@ -93,8 +93,13 @@ pub(crate) struct NativeStageSnapshot<'a> {
     pub(super) copied_snapshots: Vec<crate::native_fs::FileSnapshot>,
     boundary_digest: [u8; 32],
     pub(super) content_digest: String,
-    expected_host_uid: u32,
-    expected_host_gid: u32,
+    identity: RootIdentity,
+}
+
+#[derive(Clone, Copy)]
+struct RootIdentity {
+    expected_uid: u32,
+    expected_gid: u32,
     source_dev: u64,
     source_inode: u64,
     shared_dev: u64,
@@ -168,13 +173,16 @@ fn verify_all_held_roots(
     run: Option<&crate::native_fs::Root>,
     work: Option<&crate::native_fs::Root>,
     parents: &[crate::native_fs::Root],
-    expected_uid: u32,
-    expected_gid: u32,
-    source_dev: u64,
-    source_inode: u64,
-    shared_dev: u64,
-    shared_inode: u64,
+    identity: RootIdentity,
 ) -> Result<(), &'static str> {
+    let RootIdentity {
+        expected_uid,
+        expected_gid,
+        source_dev,
+        source_inode,
+        shared_dev,
+        shared_inode,
+    } = identity;
     if source.verify_visible_root().is_err() {
         return Err(INVALID_NATIVE_SCOPE);
     }
@@ -289,26 +297,16 @@ pub(crate) fn native_stage_prepare<'a>(
 
     let boundary_digest = compute_boundary_digest(home, context, argv)?;
 
-    let source_dev = source.dev;
-    let source_inode = source.inode;
-    let shared_dev = shared.dev;
-    let shared_inode = shared.inode;
-    let exp_uid = context.host_uid;
-    let exp_gid = context.host_gid;
+    let identity = RootIdentity {
+        source_dev: source.dev,
+        source_inode: source.inode,
+        shared_dev: shared.dev,
+        shared_inode: shared.inode,
+        expected_uid: context.host_uid,
+        expected_gid: context.host_gid,
+    };
 
-    verify_all_held_roots(
-        source,
-        shared,
-        None,
-        None,
-        &[],
-        exp_uid,
-        exp_gid,
-        source_dev,
-        source_inode,
-        shared_dev,
-        shared_inode,
-    )?;
+    verify_all_held_roots(source, shared, None, None, &[], identity)?;
 
     if files.is_empty() || files.len() > 1023 {
         return Err(NATIVE_ATTACH_BOUNDS);
@@ -435,19 +433,7 @@ pub(crate) fn native_stage_prepare<'a>(
     let run_path = shared.path.join(run_leaf);
     let work_path = run_path.join("work");
 
-    verify_all_held_roots(
-        source,
-        shared,
-        None,
-        None,
-        &parent_roots,
-        exp_uid,
-        exp_gid,
-        source_dev,
-        source_inode,
-        shared_dev,
-        shared_inode,
-    )?;
+    verify_all_held_roots(source, shared, None, None, &parent_roots, identity)?;
     let run_root = match crate::private_state::create(source, &run_path) {
         Ok(r) => r,
         Err(_) => return Err(INVALID_NATIVE_SCOPE),
@@ -458,12 +444,7 @@ pub(crate) fn native_stage_prepare<'a>(
         Some(&run_root),
         None,
         &parent_roots,
-        exp_uid,
-        exp_gid,
-        source_dev,
-        source_inode,
-        shared_dev,
-        shared_inode,
+        identity,
     )?;
 
     verify_all_held_roots(
@@ -472,12 +453,7 @@ pub(crate) fn native_stage_prepare<'a>(
         Some(&run_root),
         None,
         &parent_roots,
-        exp_uid,
-        exp_gid,
-        source_dev,
-        source_inode,
-        shared_dev,
-        shared_inode,
+        identity,
     )?;
     let work_root = match crate::private_state::create(source, &work_path) {
         Ok(w) => w,
@@ -489,12 +465,7 @@ pub(crate) fn native_stage_prepare<'a>(
         Some(&run_root),
         Some(&work_root),
         &parent_roots,
-        exp_uid,
-        exp_gid,
-        source_dev,
-        source_inode,
-        shared_dev,
-        shared_inode,
+        identity,
     )?;
 
     for parent_rel in &parent_list {
@@ -505,12 +476,7 @@ pub(crate) fn native_stage_prepare<'a>(
             Some(&run_root),
             Some(&work_root),
             &parent_roots,
-            exp_uid,
-            exp_gid,
-            source_dev,
-            source_inode,
-            shared_dev,
-            shared_inode,
+            identity,
         )?;
         let p_root = match crate::private_state::create(source, &target_parent_path) {
             Ok(p) => p,
@@ -523,12 +489,7 @@ pub(crate) fn native_stage_prepare<'a>(
             Some(&run_root),
             Some(&work_root),
             &parent_roots,
-            exp_uid,
-            exp_gid,
-            source_dev,
-            source_inode,
-            shared_dev,
-            shared_inode,
+            identity,
         )?;
     }
 
@@ -539,12 +500,7 @@ pub(crate) fn native_stage_prepare<'a>(
             Some(&run_root),
             Some(&work_root),
             &parent_roots,
-            exp_uid,
-            exp_gid,
-            source_dev,
-            source_inode,
-            shared_dev,
-            shared_inode,
+            identity,
         )?;
         let copied =
             match crate::native_create::copy_selected(source, &work_root, entry.path, orig_snap) {
@@ -558,12 +514,7 @@ pub(crate) fn native_stage_prepare<'a>(
             Some(&run_root),
             Some(&work_root),
             &parent_roots,
-            exp_uid,
-            exp_gid,
-            source_dev,
-            source_inode,
-            shared_dev,
-            shared_inode,
+            identity,
         )?;
     }
 
@@ -574,12 +525,7 @@ pub(crate) fn native_stage_prepare<'a>(
             Some(&run_root),
             Some(&work_root),
             &parent_roots,
-            exp_uid,
-            exp_gid,
-            source_dev,
-            source_inode,
-            shared_dev,
-            shared_inode,
+            identity,
         )?;
         sync_root_dir(p_root)?;
         verify_all_held_roots(
@@ -588,12 +534,7 @@ pub(crate) fn native_stage_prepare<'a>(
             Some(&run_root),
             Some(&work_root),
             &parent_roots,
-            exp_uid,
-            exp_gid,
-            source_dev,
-            source_inode,
-            shared_dev,
-            shared_inode,
+            identity,
         )?;
     }
 
@@ -603,12 +544,7 @@ pub(crate) fn native_stage_prepare<'a>(
         Some(&run_root),
         Some(&work_root),
         &parent_roots,
-        exp_uid,
-        exp_gid,
-        source_dev,
-        source_inode,
-        shared_dev,
-        shared_inode,
+        identity,
     )?;
     sync_root_dir(&work_root)?;
     verify_all_held_roots(
@@ -617,12 +553,7 @@ pub(crate) fn native_stage_prepare<'a>(
         Some(&run_root),
         Some(&work_root),
         &parent_roots,
-        exp_uid,
-        exp_gid,
-        source_dev,
-        source_inode,
-        shared_dev,
-        shared_inode,
+        identity,
     )?;
 
     verify_all_held_roots(
@@ -631,12 +562,7 @@ pub(crate) fn native_stage_prepare<'a>(
         Some(&run_root),
         Some(&work_root),
         &parent_roots,
-        exp_uid,
-        exp_gid,
-        source_dev,
-        source_inode,
-        shared_dev,
-        shared_inode,
+        identity,
     )?;
     sync_root_dir(&run_root)?;
     verify_all_held_roots(
@@ -645,12 +571,7 @@ pub(crate) fn native_stage_prepare<'a>(
         Some(&run_root),
         Some(&work_root),
         &parent_roots,
-        exp_uid,
-        exp_gid,
-        source_dev,
-        source_inode,
-        shared_dev,
-        shared_inode,
+        identity,
     )?;
 
     for (entry, orig_snap) in files.iter().zip(&original_snapshots) {
@@ -690,12 +611,7 @@ pub(crate) fn native_stage_prepare<'a>(
         copied_snapshots,
         boundary_digest,
         content_digest,
-        expected_host_uid: exp_uid,
-        expected_host_gid: exp_gid,
-        source_dev,
-        source_inode,
-        shared_dev,
-        shared_inode,
+        identity,
     };
 
     snapshot.verify_current(home, context, argv)?;
@@ -746,7 +662,8 @@ impl NativeStageSnapshot<'_> {
             return Err(INVALID_NATIVE_SCOPE);
         }
 
-        if context.host_uid != self.expected_host_uid || context.host_gid != self.expected_host_gid
+        if context.host_uid != self.identity.expected_uid
+            || context.host_gid != self.identity.expected_gid
         {
             return Err(INVALID_NATIVE_SCOPE);
         }
@@ -757,12 +674,7 @@ impl NativeStageSnapshot<'_> {
             Some(&self.run_root),
             Some(&self.work_root),
             &self.parent_roots,
-            self.expected_host_uid,
-            self.expected_host_gid,
-            self.source_dev,
-            self.source_inode,
-            self.shared_dev,
-            self.shared_inode,
+            self.identity,
         )?;
 
         let expected_run_path = self.shared.path.join(format!("run-{}", context.nonce));
@@ -880,11 +792,19 @@ impl<'a> NativeStagedRunCapture<'a> {
             request.home,
             request.context,
             request.argv,
-            self.stored.as_ref(),
-            self.connected.as_ref(),
-            self.host.as_ref(),
+            VmSnapshots {
+                stored: self.stored.as_ref(),
+                connected: self.connected.as_ref(),
+                host: self.host.as_ref(),
+            },
         )
     }
+}
+
+pub(super) struct VmSnapshots<'a> {
+    pub(super) stored: Option<&'a crate::oci_vm::StoredSnapshot>,
+    pub(super) connected: Option<&'a crate::oci_vm::ConnectedSnapshot>,
+    pub(super) host: Option<&'a crate::oci_vm::HostSnapshot>,
 }
 
 pub(super) fn check_staged_run_currentness(
@@ -893,9 +813,11 @@ pub(super) fn check_staged_run_currentness(
     home: &std::path::Path,
     context: &crate::oci_roles::Context<'_>,
     argv: &[&str],
-    stored: Option<&crate::oci_vm::StoredSnapshot>,
-    connected: Option<&crate::oci_vm::ConnectedSnapshot>,
-    host: Option<&crate::oci_vm::HostSnapshot>,
+    VmSnapshots {
+        stored,
+        connected,
+        host,
+    }: VmSnapshots<'_>,
 ) -> Result<(), &'static str> {
     match stage.verify_current(home, context, argv) {
         Ok(()) => {}
@@ -1166,9 +1088,11 @@ pub(crate) fn native_staged_run_collect<'root, 'input>(
     };
 
     match native_creation_attempt_claim(
-        request.journal,
-        outer.stage.source,
-        request.home,
+        super::creation::CreationRoots {
+            journal: request.journal,
+            source: outer.stage.source,
+            home: request.home,
+        },
         request.context,
         request.argv,
         boot_ref,

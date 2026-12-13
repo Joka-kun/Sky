@@ -63,14 +63,13 @@ fn ui_runtime_load_profiles() -> Result<Vec<crate::ui_guard::UiBridgeProfile>, &
     Ok(profiles)
 }
 
-pub(super) fn ui_runtime_load_and_attach() -> Result<
-    Vec<(
-        crate::ui_guard::UiKind,
-        crate::ui_guard::OperatorGrant,
-        Box<dyn crate::ui_guard::Adapter>,
-    )>,
-    &'static str,
-> {
+type UiAttachment = (
+    crate::ui_guard::UiKind,
+    crate::ui_guard::OperatorGrant,
+    Box<dyn crate::ui_guard::Adapter>,
+);
+
+pub(super) fn ui_runtime_load_and_attach() -> Result<Vec<UiAttachment>, &'static str> {
     let profiles = ui_runtime_load_profiles()?;
     let mut attachments = Vec::with_capacity(profiles.len());
     for prof in profiles {

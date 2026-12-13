@@ -434,16 +434,26 @@ pub(crate) struct NativeCreationAttempt {
     source_inode: u64,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct CreationRoots<'a> {
+    pub(super) journal: &'a crate::native_fs::Root,
+    pub(super) source: &'a crate::native_fs::Root,
+    pub(super) home: &'a std::path::Path,
+}
+
 fn validate_creation_inputs(
-    journal: &crate::native_fs::Root,
-    source: &crate::native_fs::Root,
-    home: &std::path::Path,
+    roots: CreationRoots<'_>,
     context: &crate::oci_roles::Context<'_>,
     argv: &[&str],
     boot: &Capture,
     intent: &NativeCreationIntent,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<([u8; 32], String, String), &'static str> {
+    let CreationRoots {
+        journal,
+        source,
+        home,
+    } = roots;
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (journal, source, home, context, argv, boot, intent, cancel);
@@ -745,19 +755,20 @@ fn check_pinned_permissions_clean(
     }
 }
 
-pub(crate) fn native_creation_attempt_claim(
-    journal: &crate::native_fs::Root,
-    source: &crate::native_fs::Root,
-    home: &std::path::Path,
+pub(super) fn native_creation_attempt_claim(
+    roots: CreationRoots<'_>,
     context: &crate::oci_roles::Context<'_>,
     argv: &[&str],
     boot: &Capture,
     intent: &NativeCreationIntent,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<NativeCreationAttempt, &'static str> {
+    let CreationRoots {
+        journal, source, ..
+    } = roots;
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (journal, source, home, context, argv, boot, intent, cancel);
+        let _ = (journal, source, context, argv, boot, intent, cancel);
         Err(UNSUPPORTED_PLATFORM)
     }
     #[cfg(target_os = "macos")]
@@ -767,7 +778,7 @@ pub(crate) fn native_creation_attempt_claim(
         check_capture_bounds(boot)?;
 
         let (boundary_digest, boot_uuid, intent_sha256) =
-            validate_creation_inputs(journal, source, home, context, argv, boot, intent, cancel)?;
+            validate_creation_inputs(roots, context, argv, boot, intent, cancel)?;
 
         if cancel.load(std::sync::atomic::Ordering::Acquire) {
             return Err(CANCELLED);
@@ -883,10 +894,8 @@ pub(crate) fn native_creation_attempt_claim(
     }
 }
 
-pub(crate) fn native_creation_attempt_verify(
-    journal: &crate::native_fs::Root,
-    source: &crate::native_fs::Root,
-    home: &std::path::Path,
+pub(super) fn native_creation_attempt_verify(
+    roots: CreationRoots<'_>,
     context: &crate::oci_roles::Context<'_>,
     argv: &[&str],
     boot: &Capture,
@@ -894,6 +903,9 @@ pub(crate) fn native_creation_attempt_verify(
     attempt: &NativeCreationAttempt,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<(), &'static str> {
+    let CreationRoots {
+        journal, source, ..
+    } = roots;
     check_context_bounds(context)?;
     check_argv_bounds(argv)?;
     check_capture_bounds(boot)?;
@@ -940,7 +952,7 @@ pub(crate) fn native_creation_attempt_verify(
     }
 
     let (boundary_digest, boot_uuid, intent_sha256) =
-        validate_creation_inputs(journal, source, home, context, argv, boot, intent, cancel)?;
+        validate_creation_inputs(roots, context, argv, boot, intent, cancel)?;
 
     if attempt.boundary_digest != boundary_digest {
         return Err(INVALID_NATIVE_SCOPE);
@@ -1062,9 +1074,11 @@ pub(crate) fn native_creation_collect(
     };
 
     native_creation_attempt_verify(
-        request.journal,
-        request.source,
-        request.home,
+        CreationRoots {
+            journal: request.journal,
+            source: request.source,
+            home: request.home,
+        },
         request.context,
         request.argv,
         request.boot,
@@ -1106,9 +1120,11 @@ pub(crate) fn native_creation_collect(
     request.host.verify_current()?;
 
     native_creation_attempt_verify(
-        request.journal,
-        request.source,
-        request.home,
+        CreationRoots {
+            journal: request.journal,
+            source: request.source,
+            home: request.home,
+        },
         request.context,
         request.argv,
         request.boot,
@@ -1168,9 +1184,11 @@ pub(crate) fn native_creation_collect(
     }
 
     if let Err(err_msg) = native_creation_attempt_verify(
-        request.journal,
-        request.source,
-        request.home,
+        CreationRoots {
+            journal: request.journal,
+            source: request.source,
+            home: request.home,
+        },
         request.context,
         request.argv,
         current_boot,
@@ -1200,9 +1218,11 @@ pub(crate) fn native_creation_collect(
     }
 
     if let Err(err_msg) = native_creation_attempt_verify(
-        request.journal,
-        request.source,
-        request.home,
+        CreationRoots {
+            journal: request.journal,
+            source: request.source,
+            home: request.home,
+        },
         request.context,
         request.argv,
         current_boot,
@@ -1292,9 +1312,11 @@ pub(crate) fn native_creation_collect(
     }
 
     if let Err(err_msg) = native_creation_attempt_verify(
-        request.journal,
-        request.source,
-        request.home,
+        CreationRoots {
+            journal: request.journal,
+            source: request.source,
+            home: request.home,
+        },
         request.context,
         request.argv,
         current_boot,

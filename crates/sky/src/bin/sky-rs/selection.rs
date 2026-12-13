@@ -46,6 +46,8 @@ pub struct Selection {
     build: Vec<String>,
 }
 
+type SourceFingerprint = (String, u32, u64, u64);
+
 impl Selection {
     pub fn verify_source(&self, project: &Path, root: &Root) -> Result<(), String> {
         if let Some(reason) = self.source_change(project, root, &[])? {
@@ -122,7 +124,7 @@ impl Selection {
         writable: &[String],
         creates: &[String],
         candidates: &BTreeMap<String, FileSnapshot>,
-    ) -> Result<BTreeMap<String, (String, u32, u64, u64)>, String> {
+    ) -> Result<BTreeMap<String, SourceFingerprint>, String> {
         let created: Vec<_> = creates
             .iter()
             .filter(|name| candidates.contains_key(*name))

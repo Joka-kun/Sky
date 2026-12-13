@@ -402,11 +402,13 @@ fn hex_int(text: &str) -> Option<u64> {
     u64::from_str_radix(text.trim(), 16).ok()
 }
 
+type ProbeFields = Vec<(String, String)>;
+
 /// Parse the runtime probe emitted by the pinned check shell before it execs
 /// the check argv. The probe reflects the exact process boundary the check
 /// inherits (no_new_privs, seccomp and capabilities survive exec), and it is
 /// the first output in the stream, so check output cannot forge or precede it.
-fn strip_probe(out: &[u8]) -> Option<(Vec<(String, String)>, &[u8])> {
+fn strip_probe(out: &[u8]) -> Option<(ProbeFields, &[u8])> {
     let begin = format!("{PROBE_BEGIN}\n");
     let rest = out.strip_prefix(begin.as_bytes())?;
     let end_marker = format!("{PROBE_END}\n");
@@ -545,12 +547,17 @@ fn exact_tmpfs_matches(
     observed == expected
 }
 
+#[derive(Clone, Copy)]
+struct ContainerIdentity<'a> {
+    name: &'a str,
+    owner: &'a str,
+    id: &'a str,
+}
+
 fn create_argv(
     kind: &str,
-    name: &str,
-    owner: &str,
+    ContainerIdentity { name, owner, id }: ContainerIdentity<'_>,
     arch: &str,
-    id: &str,
     inner_seconds: f64,
     row_argv: &[String],
     script: &str,
@@ -650,9 +657,7 @@ fn attest_container(
     kind: &str,
     spec: Option<&crate::json::JsonValue>,
     cid: &str,
-    id: &str,
-    name: &str,
-    owner: &str,
+    ContainerIdentity { name, owner, id }: ContainerIdentity<'_>,
     expected_cmd: &[String],
     image_env: &[String],
 ) -> Result<(), String> {
@@ -1173,16 +1178,13 @@ fn execute_profile_mode(
         } else {
             CHECK
         };
-        let (create, expected_cmd) = create_argv(
-            &engine.kind,
-            &name,
-            &owner,
-            &arch,
-            &id,
-            inner,
-            &row.argv,
-            script,
-        );
+        let identity = ContainerIdentity {
+            name: &name,
+            owner: &owner,
+            id: &id,
+        };
+        let (create, expected_cmd) =
+            create_argv(&engine.kind, identity, &arch, inner, &row.argv, script);
 
         check_budget()?;
         creation_attempted = true;
@@ -1213,9 +1215,7 @@ fn execute_profile_mode(
             &engine.kind,
             index(&inspect, 0),
             &cid,
-            &id,
-            &name,
-            &owner,
+            identity,
             &expected_cmd,
             &image_env,
         )?;

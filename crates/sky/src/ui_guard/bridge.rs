@@ -200,19 +200,45 @@ pub fn local_ui_exchange_until(
 ) -> Result<crate::json::JsonValue, &'static str> {
     // Preserve the public low-level API's existing 10-second bound.
     local_ui_exchange_with_timeout_limit(
-        port, token, body, timeout_ms, expires_at, cancel, deadline, 10000,
+        port,
+        token,
+        body,
+        ExchangeBudget {
+            timeout_ms,
+            expires_at,
+            timeout_limit: 10000,
+        },
+        cancel,
+        deadline,
     )
+}
+
+struct ExchangeBudget {
+    timeout_ms: u64,
+    expires_at: u64,
+    timeout_limit: u64,
+}
+
+struct BridgeAction<'a> {
+    kind: UiKind,
+    host: &'a str,
+    surface: &'a str,
+    reference: &'a str,
+    action: &'a str,
+    value: Option<&'a str>,
 }
 
 fn local_ui_exchange_with_timeout_limit(
     port: u16,
     token: &str,
     body: &str,
-    timeout_ms: u64,
-    expires_at: u64,
+    ExchangeBudget {
+        timeout_ms,
+        expires_at,
+        timeout_limit,
+    }: ExchangeBudget,
     cancel: &AtomicBool,
     deadline: Deadline,
-    timeout_limit: u64,
 ) -> Result<crate::json::JsonValue, &'static str> {
     let start_instant = std::time::Instant::now();
     let total_timeout = std::time::Duration::from_millis(timeout_ms);
@@ -559,11 +585,13 @@ impl BridgeAdapter {
             self.profile.port,
             &self.token,
             &crate::json::stringify(&req),
-            self.profile.timeout_ms,
-            self.profile.grant.expires_at,
+            ExchangeBudget {
+                timeout_ms: self.profile.timeout_ms,
+                expires_at: self.profile.grant.expires_at,
+                timeout_limit: ui_timeout_limit(self.profile.kind),
+            },
             cancel,
             deadline,
-            ui_timeout_limit(self.profile.kind),
         )?;
         if let Some(JsonValue::Bool(false)) = rep.get("acted") {
             return Err(parse_bridge_error(&rep));
@@ -610,12 +638,14 @@ impl BridgeAdapter {
 
     fn act_with_budget(
         &mut self,
-        kind: UiKind,
-        host: &str,
-        surface: &str,
-        reference: &str,
-        action: &str,
-        value: Option<&str>,
+        BridgeAction {
+            kind,
+            host,
+            surface,
+            reference,
+            action,
+            value,
+        }: BridgeAction<'_>,
         cancel: &AtomicBool,
         deadline: Deadline,
     ) -> Result<bool, &'static str> {
@@ -633,7 +663,7 @@ impl BridgeAdapter {
                 }
             }
             "set_value" => match value {
-                Some(v) if v.is_empty() => return Err(INVALID_ARGUMENTS),
+                Some("") => return Err(INVALID_ARGUMENTS),
                 Some(v) if v.len() > 4096 => return Err(UI_BOUNDS_EXCEEDED),
                 Some(_) => (),
                 None => return Err(INVALID_ARGUMENTS),
@@ -672,11 +702,13 @@ impl BridgeAdapter {
             self.profile.port,
             &self.token,
             &crate::json::stringify(&JsonValue::Object(fields)),
-            self.profile.timeout_ms,
-            self.profile.grant.expires_at,
+            ExchangeBudget {
+                timeout_ms: self.profile.timeout_ms,
+                expires_at: self.profile.grant.expires_at,
+                timeout_limit: ui_timeout_limit(self.profile.kind),
+            },
             cancel,
             deadline,
-            ui_timeout_limit(self.profile.kind),
         )?;
         if let Some(obj) = rep.as_object()
             && obj.len() == 2
@@ -716,12 +748,14 @@ impl Adapter for BridgeAdapter {
         value: Option<&str>,
     ) -> Result<bool, &'static str> {
         self.act_with_budget(
-            kind,
-            host,
-            surface,
-            reference,
-            action,
-            value,
+            BridgeAction {
+                kind,
+                host,
+                surface,
+                reference,
+                action,
+                value,
+            },
             &NEVER_CANCELLED,
             Deadline::Unlimited,
         )
@@ -748,7 +782,16 @@ impl Adapter for BridgeAdapter {
         deadline: Deadline,
     ) -> Result<bool, &'static str> {
         self.act_with_budget(
-            kind, host, surface, reference, action, value, cancel, deadline,
+            BridgeAction {
+                kind,
+                host,
+                surface,
+                reference,
+                action,
+                value,
+            },
+            cancel,
+            deadline,
         )
     }
 }
@@ -834,11 +877,13 @@ mod computer_timeout_profile_regression {
                 4318,
                 "PUBLIC_TOKEN_123456",
                 "{}",
-                30000,
-                expiry,
+                ExchangeBudget {
+                    timeout_ms: 30000,
+                    expires_at: expiry,
+                    timeout_limit: ui_timeout_limit(UiKind::Computer)
+                },
                 &cancelled,
-                Deadline::Unlimited,
-                ui_timeout_limit(UiKind::Computer)
+                Deadline::Unlimited
             ),
             Err("CANCELLED")
         ));
@@ -847,11 +892,13 @@ mod computer_timeout_profile_regression {
                 4318,
                 "PUBLIC_TOKEN_123456",
                 "{}",
-                30000,
-                expiry,
+                ExchangeBudget {
+                    timeout_ms: 30000,
+                    expires_at: expiry,
+                    timeout_limit: ui_timeout_limit(UiKind::Computer)
+                },
                 &active,
-                past,
-                ui_timeout_limit(UiKind::Computer)
+                past
             ),
             Err("BUDGET_EXHAUSTED")
         ));
@@ -872,11 +919,13 @@ mod computer_timeout_profile_regression {
                 4318,
                 "PUBLIC_TOKEN_123456",
                 "{}",
-                30001,
-                expiry,
+                ExchangeBudget {
+                    timeout_ms: 30001,
+                    expires_at: expiry,
+                    timeout_limit: ui_timeout_limit(UiKind::Computer)
+                },
                 &active,
-                past,
-                ui_timeout_limit(UiKind::Computer)
+                past
             ),
             Err(INVALID_ARGUMENTS)
         ));

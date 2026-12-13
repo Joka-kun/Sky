@@ -240,6 +240,13 @@ impl FileMetaInfo {
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+type VerifiedSnapshot = (
+    BTreeMap<String, Option<String>>,
+    Vec<ProjectRule>,
+    Vec<(String, Vec<u8>)>,
+);
+
 /// Process-global content-hash cache key: (dev, ino, size, mtime sec+nsec,
 /// ctime sec+nsec). The ctime nanoseconds are a mandatory part of the key:
 /// mtime can be forged backwards by userland through utimensat, but ctime
@@ -282,23 +289,14 @@ fn hash_cache_lookup(key: &HashCacheKey) -> Option<(String, u64)> {
 /// Borrowed equality probe for verifier callers that only check a cached
 /// digest against an expected value: no String clone on hits.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-pub(crate) fn hash_cache_probe_parts(
-    dev: u64,
-    ino: u64,
-    size: u64,
-    mtime_sec: i64,
-    mtime_nsec: i64,
-    ctime_sec: i64,
-    ctime_nsec: i64,
-    expected_hash: &str,
-) -> bool {
+pub(crate) fn hash_cache_probe(key: HashCacheKey, expected_hash: &str) -> bool {
     let cache = CONTENT_HASH_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let guard = cache
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     guard
-        .get(&(dev, ino, size, mtime_sec, mtime_nsec, ctime_sec, ctime_nsec))
-        .is_some_and(|(hash, len)| hash == expected_hash && *len == size)
+        .get(&key)
+        .is_some_and(|(hash, len)| hash == expected_hash && *len == key.2)
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -988,14 +986,7 @@ fn verify_snapshot_meta(
     project: &Path,
     draft: &Draft,
     pass1: &SnapshotPass,
-) -> Result<
-    (
-        BTreeMap<String, Option<String>>,
-        Vec<ProjectRule>,
-        Vec<(String, Vec<u8>)>,
-    ),
-    String,
-> {
+) -> Result<VerifiedSnapshot, String> {
     let (union_paths, inputs_set) = select_union_paths(draft)?;
 
     let verify_one = |path_str: &String| -> Result<ScanEntry, String> {
