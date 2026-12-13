@@ -7,6 +7,27 @@ use super::*;
 const SELECTIVE_INPUT_GUIDANCE: &str = "\nThe task contract inputs list readable permissions, not a required reading list. Follow the supplied task specification and choose the relevant source files, tests and referenced specifications. Batch only reads whose relevance is already established. A path being listed as readable is not by itself a reason to read it.";
 const MAX_INLINE_INPUT_BYTES: usize = 16_384;
 
+// A scoped request can repeat the same text in the goal, the requirement and
+// the first caller message. Collapse only that exact envelope on the wire.
+fn scoped_brief<'a>(
+    draft: &crate::sealed::Draft,
+    history: &'a [JsonValue],
+) -> (String, &'a [JsonValue]) {
+    const REFERENCE: &str = "Fulfil the user requirement below.";
+    if let ([requirement], [first, rest @ ..]) = (draft.requirements.as_slice(), history)
+        && requirement.source == "user"
+        && requirement.text.len() > REFERENCE.len()
+        && first.as_object().is_some_and(|fields| fields.len() == 2)
+        && first.get("role").and_then(JsonValue::as_str) == Some("user")
+        && first.get("content").and_then(JsonValue::as_str) == Some(&requirement.text)
+        && let Some(suffix) = draft.goal.strip_prefix(&requirement.text)
+        && (suffix.is_empty() || suffix.starts_with('\n'))
+    {
+        return (format!("{REFERENCE}{suffix}"), rest);
+    }
+    (draft.goal.clone(), history)
+}
+
 pub(super) fn compile_briefing_messages(
     draft: &crate::sealed::Draft,
     original_messages: &JsonValue,
@@ -143,8 +164,13 @@ pub(super) fn compile_briefing_messages(
         })
         .collect();
 
+    let history = original_messages
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let (goal, history) = scoped_brief(draft, history);
     let task_data = JsonValue::Object(vec![
-        ("goal".to_string(), JsonValue::String(draft.goal.clone())),
+        ("goal".to_string(), JsonValue::String(goal)),
         (
             "context_summary".to_string(),
             JsonValue::String(draft.context.summary.clone()),
@@ -192,15 +218,10 @@ pub(super) fn compile_briefing_messages(
         ("content".to_string(), JsonValue::String(user_task_content)),
     ]);
 
-    let orig_list = match original_messages {
-        JsonValue::Array(arr) => arr.as_slice(),
-        _ => &[],
-    };
-
-    let mut out = Vec::with_capacity(2 + orig_list.len());
+    let mut out = Vec::with_capacity(2 + history.len());
     out.push(system_msg);
     out.push(task_msg);
-    out.extend_from_slice(orig_list);
+    out.extend_from_slice(history);
 
     JsonValue::Array(out)
 }
