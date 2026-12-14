@@ -1,6 +1,6 @@
 # Разработка Sky
 
-Sky v5 Beta распространяется как нативный `sky-rs`. Если хотите пользоваться Sky в своём агенте, скачайте готовый архив. Для разработки используйте репозиторий и стабильный Rust с Cargo. [Установка готовой версии](QUICKSTART.ru.md) · [Релиз v5 Beta](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.5.0.2)
+Sky v5 Beta распространяется как нативный `sky-rs`. Если хотите пользоваться Sky в своём агенте, скачайте готовый архив. Для разработки используйте репозиторий и стабильный Rust с Cargo. [Установка готовой версии](QUICKSTART.ru.md) · [Релиз v5 Beta](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.5.0.3)
 
 [Архитектура Sky v5 Beta](ARCHITECTURE.ru.md) описывает путь задания от CLI и MCP до приёмки кандидата и записи результата.
 
@@ -9,11 +9,11 @@ Sky v5 Beta распространяется как нативный `sky-rs`. �
 ```sh
 git clone https://github.com/teo-nex/Sky.git
 cd Sky
-git switch --detach v0.1.0-beta.5.0.2
+git switch --detach v0.1.0-beta.5.0.3
 cargo build --release --locked --manifest-path crates/sky/Cargo.toml --features standalone-client --bin sky-rs
 ```
 
-При стандартном каталоге сборки проверьте результат командой `./crates/sky/target/release/sky-rs --version`. В PowerShell выполните `& .\crates\sky\target\release\sky-rs.exe --version`. Если задан `CARGO_TARGET_DIR`, бинарник находится в его подкаталоге `release`. Для изменений v5 убедитесь, что ваша ветка включает этот релиз. Перед отправкой в `dev/main` проверьте `git merge-base --is-ancestor v0.1.0-beta.5.0.2 origin/dev/main`. Если команда завершилась с кодом 1, работайте от `origin/main` и укажите базу v5 при согласовании PR.
+При стандартном каталоге сборки проверьте результат командой `./crates/sky/target/release/sky-rs --version`. В PowerShell выполните `& .\crates\sky\target\release\sky-rs.exe --version`. Если задан `CARGO_TARGET_DIR`, бинарник находится в его подкаталоге `release`. Для изменений v5 убедитесь, что ваша ветка включает этот релиз. Перед отправкой в `dev/main` проверьте `git merge-base --is-ancestor v0.1.0-beta.5.0.3 origin/dev/main`. Если команда завершилась с кодом 1, работайте от `origin/main` и укажите базу v5 при согласовании PR.
 
 ## Где искать реализацию
 

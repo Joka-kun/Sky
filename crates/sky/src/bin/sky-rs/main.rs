@@ -447,7 +447,7 @@ const RUN_ERROR_NEXT_STEP: &str =
 
 const GLOBAL_HELP: &str = r#"usage: sky-rs [-h] [--version] COMMAND ...
 
-Sky 5.0 Beta 1 — bounded repository work.
+Sky v5 Beta — bounded repository work.
 
 commands:
   setup             configure a fresh installation

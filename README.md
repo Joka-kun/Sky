@@ -1,12 +1,12 @@
 <h1 align="center"><img src="site/assets/sky-logo.svg" width="280" alt="Sky"></h1>
 <p align="center"><strong>Sky v5 Beta</strong> · A Rust worker for coding agents</p>
-<p align="center"><a href="https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.5.0.2">Download</a> · <a href="docs/sky-rs-port.md">CLI and MCP</a> · <a href="docs/QUICKSTART.ru.md">Установка</a> · <a href="docs/SKY-5-REMOTE.ru.md">SSH и вход</a> · <a href="docs/RESEARCH.md">Research</a> · <a href="docs/RESEARCH.ru.md">Исследование</a></p>
+<p align="center"><a href="https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.5.0.3">Download</a> · <a href="docs/sky-rs-port.md">CLI and MCP</a> · <a href="docs/QUICKSTART.ru.md">Установка</a> · <a href="docs/SKY-5-REMOTE.ru.md">SSH и вход</a> · <a href="docs/RESEARCH.md">Research</a> · <a href="docs/RESEARCH.ru.md">Исследование</a></p>
 
 Sky lets an agent delegate a coding task with a list of files it can change and a command that should pass. The worker edits a separate copy and returns the candidate, check results and usage. You decide what to apply.
 
 **New in v5** — keep the project and its dependencies on a Linux server. Your agent can run on a Mac, select a named SSH target and review the result without a local clone. The server controls file access, checks and job limits.
 
-**Test branch** · [Run Antigravity CLI as a Sky worker](docs/ANTIGRAVITY-TEST.ru.md) and check the macOS sandbox before inference. Build this branch for the experiment. The release downloads below still point to 5.0.2.
+**New in 5.0.3** · [Run Antigravity CLI as a local worker](docs/ANTIGRAVITY-TEST.ru.md) with an exact model ID from `agy models`, including Carbon, Neon and Hydrogen. Sky checks the macOS sandbox before calling a worker when a task needs sandboxed commands. The experimental integration was tested with an offline CLI fixture on Apple Silicon. Live subscription access remains unverified.
 
 ## Choose where the project lives
 
@@ -19,16 +19,16 @@ With SSH, choose where to authenticate the model. In controller mode the Mac sen
 
 ## Try a local task
 
-Download the archive for your platform and [SHA256SUMS](https://github.com/teo-nex/Sky/releases/download/v0.1.0-beta.5.0.2/SHA256SUMS) into an empty directory. Open a terminal there. Use a fresh installation directory with at least 5 GiB free for runs. Keep [4.9.2](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.4.9.2) separately for rollback.
+Download the archive for your platform and [SHA256SUMS](https://github.com/teo-nex/Sky/releases/download/v0.1.0-beta.5.0.3/SHA256SUMS) into an empty directory. Open a terminal there. Use a fresh installation directory with at least 5 GiB free for runs. Keep [4.9.2](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.4.9.2) separately for rollback.
 
-**macOS on Apple Silicon** · [Download the archive](https://github.com/teo-nex/Sky/releases/download/v0.1.0-beta.5.0.2/sky-native-0.1.0-beta.5.0.2-macos-arm64.tar.gz) · [Linux and Windows instructions](docs/sky-rs-port.md#build-and-install)
+**macOS on Apple Silicon** · [Download the archive](https://github.com/teo-nex/Sky/releases/download/v0.1.0-beta.5.0.3/sky-native-0.1.0-beta.5.0.3-macos-arm64.tar.gz) · [Linux and Windows instructions](docs/sky-rs-port.md#build-and-install)
 
 ```sh
-ARCHIVE=sky-native-0.1.0-beta.5.0.2-macos-arm64.tar.gz
-SKY="$HOME/.sky-native-5.0.2/bin/sky-rs"
+ARCHIVE=sky-native-0.1.0-beta.5.0.3-macos-arm64.tar.gz
+SKY="$HOME/.sky-native-5.0.3/bin/sky-rs"
 awk -v f="$ARCHIVE" '$2 == f {print}' SHA256SUMS | shasum -a 256 -c - &&
   mkdir -p sky-package && tar -xzf "$ARCHIVE" -C sky-package &&
-  ./sky-package/sky-rs install --prefix "$HOME/.sky-native-5.0.2" &&
+  ./sky-package/sky-rs install --prefix "$HOME/.sky-native-5.0.3" &&
   "$SKY" verify
 ```
 
@@ -50,11 +50,11 @@ Review the candidate even when checks pass. On Windows, transfer approved change
 
 ## What the beta covers
 
-The [release checks](docs/PLATFORMS.md) include all three native packages and a live Apple Silicon → Linux x64 SSH task using Docker and OmniRoute. The original project stayed unchanged. Headless ChatGPT and Google Cloud Vertex AI login passed offline tests. Live account consent and a live Oh My Pi subscription remain unverified.
+See [release checks](docs/PLATFORMS.md) for all three native packages. In the 5.0.2 live SSH test, an Apple Silicon Mac delegated a task to Linux x64 using Docker and OmniRoute. The original project stayed unchanged. Headless ChatGPT and Google Cloud Vertex AI login passed offline tests. Live account consent and a live Oh My Pi subscription remain unverified.
 
 ## What did a solution cost?
 
-Skybench used 19 tasks with repeats, giving 49 graded runs per series. The parent and both Codex profiles used Astra 6.3 high. Sky used Luna 6 high as the worker. Estimates use fixed API rates for both roles, including failed attempts and retries. Subscription bills were outside the study.
+The v5 results cover build 5.0.2 over SSH. Skybench used 19 tasks with repeats, giving 49 graded runs per series. The parent and both Codex profiles used Astra 6.3 high. Sky used Luna 6 high as the worker. Estimates use fixed API rates for both roles, including failed attempts and retries. Subscription bills were outside the study.
 
 | Series | Accepted | Estimated cost per accepted solution |
 | --- | ---: | ---: |

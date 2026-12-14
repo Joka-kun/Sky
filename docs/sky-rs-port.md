@@ -58,25 +58,25 @@ On `SUCCEEDED`, inspect the returned `verified_artifact` or open the candidate o
 
 ## Build and install
 
-Download the archive for your OS and the separate `SHA256SUMS` from the public release. The table gives the checksum command for each archive. Match its SHA-256 to the line with the exact archive name before extracting it. Run the install commands below from the extracted directory. Allow at least 5 GiB of free space on the installation volume for runs. [v5 Beta downloads](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.5.0.2) · [Latest release](https://github.com/teo-nex/Sky/releases/latest)
+Download the archive for your OS and the separate `SHA256SUMS` from the public release. The table gives the checksum command for each archive. Match its SHA-256 to the line with the exact archive name before extracting it. Run the install commands below from the extracted directory. Allow at least 5 GiB of free space on the installation volume for runs. [v5 Beta downloads](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.5.0.3) · [Latest release](https://github.com/teo-nex/Sky/releases/latest)
 
 | Platform | Check the downloaded archive |
 | --- | --- |
-| macOS Apple Silicon | `shasum -a 256 sky-native-0.1.0-beta.5.0.2-macos-arm64.tar.gz` |
-| Windows x64, PowerShell | `Get-FileHash -Algorithm SHA256 .\sky-native-0.1.0-beta.5.0.2-windows-x86_64.tar.gz` |
-| Linux x64 | `sha256sum sky-native-0.1.0-beta.5.0.2-linux-x86_64.tar.gz` |
+| macOS Apple Silicon | `shasum -a 256 sky-native-0.1.0-beta.5.0.3-macos-arm64.tar.gz` |
+| Windows x64, PowerShell | `Get-FileHash -Algorithm SHA256 .\sky-native-0.1.0-beta.5.0.3-windows-x86_64.tar.gz` |
+| Linux x64 | `sha256sum sky-native-0.1.0-beta.5.0.3-linux-x86_64.tar.gz` |
 
 On macOS or Linux, install and check the receipt in the same shell.
 
 ```sh
-SKY="$HOME/.sky-native-5.0.2/bin/sky-rs"
-./sky-rs install --prefix "$HOME/.sky-native-5.0.2" && "$SKY" verify
+SKY="$HOME/.sky-native-5.0.3/bin/sky-rs"
+./sky-rs install --prefix "$HOME/.sky-native-5.0.3" && "$SKY" verify
 ```
 
 In Windows PowerShell, keep this session open for setup.
 
 ```powershell
-$prefix = Join-Path $env:USERPROFILE '.sky-native-5.0.2'
+$prefix = Join-Path $env:USERPROFILE '.sky-native-5.0.3'
 $sky = Join-Path $prefix 'bin\sky-rs.exe'
 .\sky-rs.exe install --prefix $prefix
 if ($LASTEXITCODE -eq 0) { & $sky verify }
@@ -138,6 +138,17 @@ On Linux you can also use Podman, or connect the worker to an API provider. Supp
 `PINNED_IMAGE` must be `repository@sha256:<digest>` to pull; an already installed `sha256:<image-id>` works without `--pull-image`. Podman and macOS container users must also pass `--engine-endpoint unix:///absolute/path/to/socket`. Windows uses the Docker Desktop Linux engine pipe. Runtime checks use a disposable container and a streamed workspace archive, not a host bind mount. Networked `prepare-image` and privileged `prepare-engine --install-engine` are separate **operator-only** actions; neither runs on behalf of the worker. `--engine host` is not a sandbox: use it explicitly only for trusted checks.
 
 On Windows, pull the pinned image in a PowerShell session that has access to Docker Desktop. Once `docker image inspect` finds it, pass the same image reference to `setup --engine docker --image … --chatgpt`. This also works for remote sessions where Docker's credential helper cannot open the interactive user's registry credentials.
+
+### Antigravity CLI worker (experimental)
+
+On Apple Silicon, install the official CLI separately, sign in with `agy` and disable **Use AI Credits** in its settings. In a separate Sky installation, choose a model listed by `agy models` for your account.
+
+```sh
+"$SKY" setup --native-sandbox --provider antigravity --agy-bin "$(command -v agy)" --model gemini-4-carbon-high
+"$SKY" doctor
+```
+
+Use the full ID or select a level with `--effort`. MCP checks the final model ID against the allowed models after applying `reasoning_effort`. A different model reported by the CLI fails the task. Sky checks the CLI binary hash and requires `"useG1Credits": false`. The CLI runs with your user privileges. Use a dedicated account and review the candidate manually. This mode does not support `--apply`. See the [setup and test guide](ANTIGRAVITY-TEST.ru.md) for limits and examples.
 
 ## Verifying that a check image has the tools a project needs
 

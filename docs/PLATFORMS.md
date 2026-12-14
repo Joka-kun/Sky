@@ -2,7 +2,11 @@
 
 ## Sky v5 Beta
 
-[Release downloads](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.5.0.2) · [SSH setup](SKY-5-REMOTE.ru.md)
+[5.0.3 downloads](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.5.0.3) · [5.0.3 platform checks and checksums](https://github.com/teo-nex/Sky/releases/download/v0.1.0-beta.5.0.3/QUALIFICATION.json) · [SSH setup](SKY-5-REMOTE.ru.md)
+
+The [Antigravity CLI worker](ANTIGRAVITY-TEST.ru.md) is experimental. The offline macOS arm64 test exercises local CLI and MCP tasks with a simulated `agy` process and the native macOS sandbox. Live sign-in, model availability and billing depend on the account and remain unverified. The other platforms have no equivalent Antigravity test.
+
+## Previous release 5.0.2
 
 The [v5 Beta qualification record](https://github.com/teo-nex/Sky/releases/download/v0.1.0-beta.5.0.2/QUALIFICATION.json) links the [three builds](https://github.com/teo-nex/Sky/actions/runs/49277199666) to source `0c93cf2`. Test counts below use the standalone Rust client feature set. Each installed archive also completed three direct and three MCP tasks using an offline model fixture.
 
