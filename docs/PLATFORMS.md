@@ -1,8 +1,14 @@
 # Platform support
 
+## Sky v5 Beta
+
+[Release downloads](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.5.0.2) · [SSH setup](SKY-5-REMOTE.ru.md)
+
+The remote workflow targets a macOS Apple Silicon controller and a Linux x64 server with OpenSSH and Docker or Podman. Use the same build at both ends. The Windows x64 archive supports local use. Remote changes are returned as reviewable candidates. See the release qualification file for the combinations exercised with this build.
+
 ## Sky Beta 4.9.2
 
-macOS on Apple Silicon uses the native sandbox. Linux x64 supports Docker and Podman with a pinned image. Windows x64 uses Docker Desktop in Linux container mode. Review the candidate before applying changes. Linux and macOS support CLI `run --apply`. Windows requires manual transfer. Each native archive includes its executable, the SHA-256 checksum and the source commit. [4.9.2 release assets](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.4.9.2) · [Installation](sky-rs-port.md)
+macOS on Apple Silicon uses the native sandbox. Linux x64 supports Docker and Podman with a pinned image. Windows x64 uses Docker Desktop in Linux container mode. Review the candidate before applying changes. Linux and macOS support CLI `run --apply`. Windows requires manual transfer. Each native archive includes its executable, the SHA-256 checksum and the source commit. [4.9.2 release assets](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.4.9.2) · [4.9.2 installation](https://github.com/teo-nex/Sky/blob/v0.1.0-beta.4.9.2/docs/sky-rs-port.md)
 
 ## Qualification of Sky Beta 4.8.9
 

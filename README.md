@@ -6,11 +6,19 @@ Sky is an experimental execution layer for AI coding agents. A parent delegates 
 
 Sky targets **50–99% fewer tokens** on tasks where a worker can complete a bounded change with a small context. In the 4.8.9 Linux study, Sky used **30.9% fewer input and output tokens than clean Codex** and **78.5% fewer than the personal Codex profile**. The upper target of 99% remains unverified in this study.
 
-## Install Sky Beta 4.9.2
+## Sky v5 Beta
 
-Sky v5 Beta has been withdrawn. Use [4.9.2](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.4.9.2) for new installations. The SSH controller in the [development guide](docs/SKY-5-REMOTE.ru.md) requires a source build.
+[Download Sky v5 Beta](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.5.0.2) · [Установка и работа через SSH](docs/SKY-5-REMOTE.ru.md)
 
-1. Download the native archive for **macOS Apple Silicon**, **Windows x64** or **Linux x64** and the accompanying `SHA256SUMS` from the public GitHub release. Verify the archive, extract it and install `sky-rs` into a new directory. [Release downloads](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.4.9.2) · [Пошаговая установка](docs/QUICKSTART.ru.md)
+Delegate from a Mac to a Linux project over SSH without cloning the project on the Mac. Install the same 5.0 build in a separate directory on each machine. Register a named target and pin the server policy that defines files, checks and job limits. Review the returned candidate before transferring any changes. Model access can stay on the controller or run on the server.
+
+Headless ChatGPT and Google Cloud Vertex AI login uses a browser on a second machine and an SSH tunnel. Google requires a Desktop OAuth client and a Vertex AI project. You can also configure named OmniRoute and Oh My Pi profiles. Keep [4.9.2](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.4.9.2) in its own directory for rollback. Headless authentication was tested with fixtures. Live ChatGPT and Google account consent remains unverified. The historical benchmark numbers above cover earlier builds.
+
+This build reduces redundant parent requests over SSH and removes repeated task text from worker briefings. Cost and task acceptance vary with the model, cache and workload. Check both parent and worker usage on your own tasks before switching from 4.9.2.
+
+## Install Sky v5 Beta
+
+1. Download the native archive for **macOS Apple Silicon**, **Windows x64** or **Linux x64** and the accompanying `SHA256SUMS` from the public GitHub release. Verify the archive, extract it and install `sky-rs` into a new directory. [Release downloads](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.5.0.2) · [Пошаговая установка](docs/QUICKSTART.ru.md)
 2. Choose the check engine and sign in to ChatGPT with `setup --chatgpt`. macOS can run checks in its native sandbox. Windows and Linux can use a running Docker engine with a pinned Linux toolchain image. Linux also supports local Podman. You can configure an API provider instead of signing in to ChatGPT. [Setup options](docs/sky-rs-port.md#configure-a-check-engine-and-model)
 3. Run `doctor` and look for `"ok": true`. For Codex, run `agent-config --codex` once, then open a fresh session in your existing project. For another stdio MCP client, use the `mcp` settings printed by `agent-config`. Look for `sky_delegate` in the client's tool list.
 
