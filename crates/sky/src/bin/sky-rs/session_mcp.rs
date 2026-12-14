@@ -157,6 +157,7 @@ impl Drop for Connection {
 /// Authority supplied on the operator's MCP server command line.
 struct SessionGrants {
     models: Vec<String>,
+    agy_default: Option<String>,
     context_ceiling: u64,
 }
 
@@ -165,16 +166,45 @@ impl SessionGrants {
         let mut models = opts.all("allow-model");
         models.sort_unstable();
         models.dedup();
+        let mut agy_default = None;
         if !models.is_empty() {
             let config = super::config::load(base)?;
             for model in &models {
                 config.with_model(model)?;
             }
+            if config.provider_name == "antigravity" {
+                agy_default = Some(config.model);
+            }
         }
         Ok(Self {
             models,
+            agy_default,
             context_ceiling: super::runner::parse_max_context_bytes(opts)?,
         })
+    }
+
+    // Resolve before request identity lookup. The existing grant check still
+    // requires the exact resulting ID, including its effort suffix.
+    fn resolve_effort(&self, args: &JsonValue) -> Result<Option<JsonValue>, String> {
+        let Some(level) = args.get("reasoning_effort") else {
+            return Ok(None);
+        };
+        let default = self
+            .agy_default
+            .as_deref()
+            .ok_or("Effort overrides require an operator-approved Antigravity variant")?;
+        let model = match args.get("model") {
+            Some(value) => value.as_str().ok_or("Invalid model override")?,
+            None => default,
+        };
+        let id =
+            super::antigravity::variant(model, level.as_str().ok_or("Invalid reasoning_effort")?)?;
+        let mut resolved = args.clone();
+        if let JsonValue::Object(fields) = &mut resolved {
+            fields.retain(|(k, _)| k != "reasoning_effort");
+        }
+        util::set_field(&mut resolved, "model", util::s(id));
+        Ok(Some(resolved))
     }
 
     fn default_context(&self) -> u64 {
@@ -307,6 +337,35 @@ fn tools(base: &Path, grants: &SessionGrants, client: sky::mcp_server::ClientGui
                                 ),
                             ]),
                         );
+                    }
+                    if grants.agy_default.is_some() {
+                        let levels: Vec<_> = super::antigravity::EFFORTS
+                            .iter()
+                            .copied()
+                            .filter(|level| {
+                                grants
+                                    .models
+                                    .iter()
+                                    .any(|id| super::antigravity::effort(id) == Some(*level))
+                            })
+                            .map(String::from)
+                            .collect();
+                        if !levels.is_empty() {
+                            util::set_field(
+                                &mut properties,
+                                "reasoning_effort",
+                                util::obj(vec![
+                                    ("type", util::s("string")),
+                                    ("enum", util::strings(&levels)),
+                                    (
+                                        "description",
+                                        util::s(
+                                            "Change the effort of the selected or default Antigravity model. The exact resulting variant must be operator-approved.",
+                                        ),
+                                    ),
+                                ]),
+                            );
+                        }
                     }
                     properties
                 }),
@@ -733,6 +792,12 @@ pub fn serve(base: &Path, opts: &Opts) -> Result<i32, String> {
                         .and_then(JsonValue::as_str)
                         .ok_or("Missing tool name")?;
                     let args = params.get("arguments").unwrap_or(&null);
+                    let resolved = if name == "sky_delegate" {
+                        grants.resolve_effort(args)?
+                    } else {
+                        None
+                    };
+                    let args = resolved.as_ref().unwrap_or(args);
                     let ident = args
                         .get("request_id")
                         .and_then(JsonValue::as_str)

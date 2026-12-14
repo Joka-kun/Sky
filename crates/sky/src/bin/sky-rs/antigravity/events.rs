@@ -31,6 +31,10 @@ impl Report {
                 }),
             ),
             ("reported_model", opt_s(self.model.as_deref())),
+            (
+                "model_effort",
+                opt_s(self.model.as_deref().and_then(super::effort)),
+            ),
             ("usage", self.usage.clone().unwrap_or(JsonValue::Null)),
             (
                 "patch",
@@ -122,6 +126,10 @@ pub(super) fn parse(
         if event == "error" || event == "result" && get_str(body, "status") != Some("SUCCESS") {
             return Err(if quota(line.as_bytes()) {
                 "AGY_QUOTA_EXHAUSTED"
+            } else if get_str(body, "error")
+                .is_some_and(|s| s.to_ascii_lowercase().contains("invalid model selection"))
+            {
+                "AGY_MODEL_UNAVAILABLE"
             } else {
                 "AGY_AGENT_FAILED"
             }

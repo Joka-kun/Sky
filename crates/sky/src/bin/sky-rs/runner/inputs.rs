@@ -161,9 +161,16 @@ impl Plan {
                 base.display()
             ));
         }
-        let config = match opts.one("model") {
-            Some(model) => base_config.with_model(model)?,
-            None => base_config,
+        let config = match (opts.one("model"), opts.one("reasoning-effort")) {
+            (model, Some(level)) if base_config.provider_name == "antigravity" => {
+                let id = crate::antigravity::variant(model.unwrap_or(&base_config.model), level)?;
+                base_config.with_model(&id)?
+            }
+            (_, Some(_)) => {
+                return Err("run --reasoning-effort requires --provider antigravity".into());
+            }
+            (Some(model), None) => base_config.with_model(model)?,
+            (None, None) => base_config,
         };
         let engine = engine::resolve(opts.one("engine"), engine::installed(&base).as_deref())?;
 

@@ -82,6 +82,9 @@ impl ConfigFile {
     pub fn with_model(&self, model: &str) -> Result<Self, String> {
         let mut updated = self.clone();
         updated.model = model.to_owned();
+        if updated.provider_name == "antigravity" {
+            updated.reasoning_effort = crate::antigravity::effort(model).unwrap_or("none").into();
+        }
         updated.model_source = "override";
         updated
             .validate()
@@ -200,7 +203,7 @@ pub fn parse_text(text: &str) -> Result<ConfigFile, String> {
     }
     // The core config parser is the single validator for routes, key names,
     // model names, token limits and reasoning effort.
-    let config = ConfigFile {
+    let mut config = ConfigFile {
         accounts: match raw.get("accounts") {
             None => Vec::new(),
             Some(JsonValue::Array(items)) => items
@@ -238,6 +241,13 @@ pub fn parse_text(text: &str) -> Result<ConfigFile, String> {
             .unwrap_or("high")
             .to_string(),
     };
+    // The first adapter always stored the HTTP default "high" even
+    // for a Medium slug. Never upgrade an existing installation on load.
+    if config.provider_name == "antigravity" {
+        config.reasoning_effort = crate::antigravity::effort(&config.model)
+            .unwrap_or("none")
+            .into();
+    }
     config.validate()?;
     Ok(config)
 }
@@ -268,11 +278,11 @@ pub(super) fn create_config(opts: &Opts) -> Result<ConfigFile, String> {
         return Err("Google options require --provider google".into());
     }
     if kind == "antigravity" {
-        if ["account", "reasoning-effort", "max-output-tokens"]
+        if ["account", "max-output-tokens"]
             .iter()
             .any(|k| opts.one(k).is_some())
         {
-            return Err("Antigravity manages its own account and inference settings".into());
+            return Err("Antigravity manages its own account and output limit".into());
         }
     } else if opts.one("agy-bin").is_some() {
         return Err("--agy-bin requires --provider antigravity".into());
@@ -341,7 +351,21 @@ pub(super) fn create_config(opts: &Opts) -> Result<ConfigFile, String> {
             }
         })
         .to_string();
-    let reasoning_effort = opts.one("reasoning-effort").unwrap_or("high").to_string();
+    let (model, reasoning_effort) = if kind == "antigravity" {
+        let id = match opts.one("reasoning-effort") {
+            Some(level) => crate::antigravity::variant(&model, level)?,
+            None => model,
+        };
+        let level = crate::antigravity::effort(&id)
+            .unwrap_or("none")
+            .to_string();
+        (id, level)
+    } else {
+        (
+            model,
+            opts.one("reasoning-effort").unwrap_or("high").to_string(),
+        )
+    };
     // The output ceiling is what a single model response may spend. A reasoning
     // model charges its thinking against this same budget, so a low default
     // silently starves tasks that need to emit a large file: the reply is cut at
@@ -1125,6 +1149,23 @@ mod tests {
             create_config(&opts).unwrap().base_url,
             "https://example.test/v1"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn legacy_agy_uses_the_pinned_variant_over_the_http_default() {
+        let config = parse_text(
+            r#"{
+          "provider":"antigravity", "model":"gemini-4-neon-medium",
+          "base_url":"http://127.0.0.1:1/v1", "upstream_url":"http://127.0.0.1:1/v1",
+          "api_key_env":"SKY_API_KEY", "max_output_tokens":12000, "reasoning_effort":"high"
+        }"#,
+        )
+        .unwrap();
+        assert_eq!(config.reasoning_effort, "medium");
+        let carbon = config.with_model("gemini-4-carbon-low").unwrap();
+        assert_eq!(carbon.reasoning_effort, "low");
+        assert_eq!(config.model, "gemini-4-neon-medium");
     }
 
     #[test]

@@ -17,6 +17,11 @@ import time
 
 NEON = "gemini-4-neon-medium"
 HYDROGEN = "gemini-4-hydrogen-medium"
+VARIANTS = {
+    "gemini-4-carbon": ("low", "medium", "high"),
+    "gemini-4-neon": ("low", "medium", "high", "xhigh"),
+    "gemini-4-hydrogen": ("low", "medium", "high", "xhigh"),
+}
 OUTER = ["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)"]
 CHECK = "python3 -I -B tests/check.py"
 
@@ -33,6 +38,8 @@ with (home / "calls").open("a") as log:
 args = sys.argv[1:]
 assert args[0] == "--model"
 model = args[1]
+with (home / "models").open("a") as log:
+    print(model, file=log)
 assert args[2:-1] == ["--mode", "accept-edits", "--sandbox", "--output-format", "stream-json", "--print"]
 assert "SKY_API_KEY" not in os.environ and "GEMINI_API_KEY" not in os.environ
 brief = json.loads(Path("SKY-BRIEF.md").read_text())
@@ -42,6 +49,9 @@ assert Path("spec.md").read_text() == "Produce OK"
 assert Path("answer.txt").read_text() == "TODO"
 assert "answer.txt" in brief["writable"] and "note.txt" in brief["create"]
 mode = (home / "case").read_text()
+if mode == "unavailable":
+    print(json.dumps(dict(event="result",result=dict(status="ERROR",error="invalid model selection (private marker)"))))
+    sys.exit(1)
 if mode == "mismatch":
     model = "gemini-4-hydrogen-medium"
 print(json.dumps(dict(event="init", conversation_id="a", init=dict(cwd=os.getcwd(),model=model))), flush=True)
@@ -80,7 +90,7 @@ def invoke(command, env, code=0):
     return json.loads(p.stdout or p.stderr)
 
 
-def delegate(reg, env, args, prefix):
+def delegate(reg, env, args, prefix, *, check_schema=False, deny=False):
     process = subprocess.Popen([*prefix, reg["command"], *reg["args"]], cwd=env["HOME"], env=env,
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
     replies = queue.Queue()
@@ -102,7 +112,15 @@ def delegate(reg, env, args, prefix):
     thread.start()
     try:
         rpc(1, "initialize", {"protocolVersion": "2025-06-18"})
+        if check_schema:
+            tools = rpc(3, "tools/list", {})["tools"]
+            props = next(t for t in tools if t["name"] == "sky_delegate")["inputSchema"]["properties"]
+            assert props["reasoning_effort"]["enum"] == ["low", "medium", "high", "xhigh"]
+            assert "gemini-4-carbon-high" in props["model"]["enum"]
         response = rpc(2, "tools/call", {"name": "sky_delegate", "arguments": args})
+        if deny:
+            assert "operator grant" in str(response), response
+            return
         return json.loads(response["content"][0]["text"])
     finally:
         process.stdin.close()
@@ -139,6 +157,53 @@ def check_http_preflight(binary, home, env, project, args):
         finally:
             server.shutdown()
             thread.join(timeout=2)
+
+
+def check_variants(binary, home, env, reg, args, command):
+    models = home / "models"
+    (home / "case").write_text("success")
+    # Check the model received by the subprocess, not just the requested ID.
+    ids = [f"{family}-{level}" for family, levels in VARIANTS.items() for level in levels]
+    allowed = [flag for model in ids for flag in ("--allow-model", model)]
+    server = dict(reg, args=[*reg["args"], *allowed])
+    for i, model in enumerate(ids):
+        models.write_text("")
+        family, level = model.rsplit("-", 1)
+        cli = invoke([*command[:-1], family, "--reasoning-effort", level], env)
+        mcp = delegate(server, env, dict(args, request_id=f"variant-{i}", model=model),
+                       [], check_schema=i == 0)
+        assert cli["submitted"] and mcp["state"] == "SUCCEEDED", (cli, mcp)
+        assert models.read_text().splitlines() == [model, model]
+        for result in (cli, mcp):
+            assert result["model"] == result["external_agent"]["reported_model"] == model
+            assert result["external_agent"]["model_effort"] == level
+        print("CLI + MCP", model, flush=True)
+
+    models.write_text("")
+    override = delegate(server, env, dict(args, request_id="level", reasoning_effort="xhigh"), [])
+    assert override["model"] == "gemini-4-neon-xhigh"
+    limited = dict(reg, args=[*reg["args"], "--allow-model", NEON])
+    delegate(limited, env, dict(args, request_id="denied", model=NEON,
+                                reasoning_effort="high"), [], deny=True)
+    assert models.read_text().splitlines() == ["gemini-4-neon-xhigh"]
+    # Also exercise a future ID outside the example catalog, and the original
+    # setup failures against real installed binaries with isolated prefixes.
+    for i, (name, flags, expected) in enumerate([
+        ("gemini-4-carbon-high", [], "gemini-4-carbon-high"),
+        (NEON, ["--reasoning-effort", "high"], "gemini-4-neon-high"),
+        ("fixture-next", ["--effort", "max"], "fixture-next-max"),
+    ]):
+        base = home / f"model-{i}"
+        sky = base / "bin/sky-rs"
+        invoke([binary, "install", "--prefix", base], env)
+        invoke([sky, "setup", "--native-sandbox", "--provider", "antigravity",
+                "--agy-bin", home / "agy", "--model", name, *flags], env)
+        config = json.loads((base / "config.json").read_text())
+        assert config["model"] == expected and config["reasoning_effort"] == expected.rsplit("-", 1)[1]
+        assert invoke([sky, *command[1:-2]], env)["external_agent"]["reported_model"] == expected
+    once = invoke([*command[:-2], "--effort", "low"], env)
+    assert once["model"] == "gemini-4-neon-low"
+    assert invoke(command[:-2], env)["model"] == NEON
 
 
 def exercise(binary, home):
@@ -217,6 +282,8 @@ def exercise(binary, home):
         assert refused.returncode and "candidate-only" in refused.stdout + refused.stderr
     assert calls.read_text().splitlines() == ["called"]
     assert run("hydrogen", 0)["external_agent"]["reported_model"] == HYDROGEN
+    check_variants(binary, home, env, reg, args, command)
+    assert run("unavailable")["error"] == "AGY_MODEL_UNAVAILABLE"
     for case in ["readonly", "extra", "symlink"]:
         result = run(case)
         assert result["error"] == "AGY_SCOPE_VIOLATION"

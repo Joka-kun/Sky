@@ -16,14 +16,45 @@ pub(super) use process::invoke;
 
 const CREDITS: &str = "AGY_CREDITS_NOT_DISABLED";
 
+// The CLI owns the catalog. Only validate the shape of the operator's slug
+// here. Headless agy rejects unavailable variants without retrying another.
+pub(super) const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+
 pub(super) fn validate_model(model: &str) -> Result<(), String> {
     if !cfg!(unix) {
         return Err("The agy worker requires macOS or Linux".into());
     }
-    match model {
-        "gemini-4-neon-medium" | "gemini-4-hydrogen-medium" => Ok(()),
-        _ => Err("Choose gemini-4-neon-medium or gemini-4-hydrogen-medium for agy".into()),
+    let valid = sky::model_client::valid_model_name(model)
+        && model.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && model.ends_with(|c: char| c.is_ascii_alphanumeric())
+        && !model.contains(['/', ':']);
+    if !valid {
+        return Err("Use an exact model ID from agy models".into());
     }
+    Ok(())
+}
+
+pub(super) fn effort(model: &str) -> Option<&str> {
+    model
+        .rsplit_once('-')
+        .map(|(_, level)| level)
+        .filter(|level| EFFORTS.contains(level))
+}
+
+/// Pin one full slug for config, grants, the process and its receipt. A
+/// separate effort replaces the final level, never the model family.
+pub(super) fn variant(model: &str, level: &str) -> Result<String, String> {
+    validate_model(model)?;
+    if !EFFORTS.contains(&level) {
+        return Err("Use an agy effort of low, medium, high, xhigh or max".into());
+    }
+    let family = model
+        .rsplit_once('-')
+        .filter(|(_, suffix)| EFFORTS.contains(suffix))
+        .map_or(model, |(base, _)| base);
+    let id = format!("{family}-{level}");
+    validate_model(&id)?;
+    Ok(id)
 }
 
 fn fingerprint(path: &Path) -> Result<String, String> {
@@ -85,4 +116,33 @@ pub(super) fn executable(base: &Path) -> Result<PathBuf, String> {
         return Err(CREDITS.into());
     }
     Ok(path)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn model_slugs_are_not_flags_paths_or_prompts() {
+        for bad in [
+            "", "--help", "../model", "a/b", "http:foo", "a b", "model\nx",
+        ] {
+            assert!(validate_model(bad).is_err(), "{bad:?}");
+        }
+        assert!(validate_model("gemini-3.8-flash-high").is_ok());
+        assert!(validate_model("fixture-new-model").is_ok());
+        assert!(variant("gemini-4-neon", "unlimited").is_err());
+        assert!(variant(&"a".repeat(128), "low").is_err());
+    }
+
+    #[test]
+    fn level_is_replaced_once_and_only_at_the_end() {
+        for level in EFFORTS {
+            let id = variant("future-high-model-medium", level).unwrap();
+            assert_eq!(id, format!("future-high-model-{level}"));
+            assert_eq!(effort(&id), Some(*level));
+            assert_eq!(variant(&id, level).unwrap(), id);
+        }
+        assert_eq!(effort("fixed-budget"), None);
+    }
 }

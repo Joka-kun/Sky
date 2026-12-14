@@ -121,6 +121,7 @@ fn command_spec(command: &str) -> Option<CommandSpec> {
                 "engine",
                 "engine-endpoint",
                 "reasoning-effort",
+                "effort",
                 "model-turn-seconds",
                 "max-output-tokens",
                 "python",
@@ -152,6 +153,8 @@ fn command_spec(command: &str) -> Option<CommandSpec> {
                 "cancel-file",
                 "engine",
                 "model",
+                "reasoning-effort",
+                "effort",
                 "read",
                 "include-build-file",
                 "scoped-input-manifest",
@@ -424,6 +427,15 @@ fn parse(raw: &[String]) -> Result<(String, Opts), String> {
         opts.values.remove("provider");
         opts.flags.insert("chatgpt".into());
     }
+    if let Some(levels) = opts.values.remove("effort") {
+        if command != "run" && opts.one("provider") != Some("antigravity") {
+            return Err("--effort requires --provider antigravity".into());
+        }
+        if levels.len() != 1 || opts.one("reasoning-effort").is_some() {
+            return Err("Supply only one effort level".into());
+        }
+        opts.values.insert("reasoning-effort".into(), levels);
+    }
     if command == "run" {
         runner::expand_mcp_inputs(&mut opts)?;
     }
@@ -489,13 +501,15 @@ model options:
   --provider NAME              google, omniroute, omp, controller, custom or opencode-go
   --google-project ID          Vertex AI project (optional --google-location REGION)
   --account NAME               saved gateway profile (repeat for round-robin)
-  --provider antigravity      external agy worker (scoped candidates only)
+  --provider antigravity       external agy worker (scoped candidates only)
   --agy-bin PATH               absolute path to the installed agy CLI
   --provider controller        runner receives inference over SSH from the controller
   --base-url URL               provider or local gateway URL
   --model MODEL                model name
   --key-env NAME               environment variable containing the API key
-  --reasoning-effort LEVEL     fixed reasoning effort (default: high)
+  --reasoning-effort LEVEL     fixed reasoning effort (HTTP default: high)
+  --effort LEVEL               agy alias for --reasoning-effort. Use low,
+                               medium, high, xhigh or max where supported
   --model-turn-seconds 30..900 ChatGPT turn budget; requires --chatgpt
   --max-output-tokens N        output budget per model response (default 12000,
                                max 64000); reasoning is charged against it
@@ -553,6 +567,8 @@ options:
   --scoped                     snapshot only declared inputs
   --exclude-media              omit common media files
   --read PATH                  additional exact scoped input (repeatable)
+  --reasoning-effort LEVEL     agy only, replace the model effort for one run
+  --effort LEVEL               agy alias for --reasoning-effort
   --check-input PATH           private check input for agy (repeatable)
   --stdio                      use the framed stdio model relay
 "#
