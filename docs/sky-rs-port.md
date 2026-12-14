@@ -1,6 +1,6 @@
 # Standalone Rust client
 
-For a first installation of v5 Beta, the Russian quick start includes archive verification, ChatGPT sign-in, a check engine for each supported OS and MCP registration. [Пошаговая установка](QUICKSTART.ru.md) · [Platform support](PLATFORMS.md)
+For a local project, start with [installation](#build-and-install) and [setup](#configure-a-check-engine-and-model). For a Linux project on a server, follow the [SSH walkthrough](#try-the-ssh-workflow). [Пошаговая установка](QUICKSTART.ru.md) · [Platform support](PLATFORMS.md)
 
 `sky-rs` is the user-facing binary in the standalone Sky beta. Install it into a **new** prefix. It contains the launcher, worker, provider adapters, checks and MCP server. No bundled Python, `sky.py`, or separate Sky core executable is required. Python is a project dependency only when a selected check uses it. Do not install this binary over a packaged beta installation or point its uninstaller at one.
 
@@ -9,6 +9,52 @@ For a first installation of v5 Beta, the Russian quick start includes archive ve
 [Remote setup guide (RU)](SKY-5-REMOTE.ru.md) covers a controller on macOS and a Linux runner. Install the same build at both ends. Register the server policy with `target-add`, inspect it with `remote-check` and generate a dedicated MCP entry with `remote-config`. Use `--controller` when model access stays on the Mac. Omit it for server-side credentials. In the latter mode, the Mac only needs `install`.
 
 For ChatGPT or Google Cloud Vertex AI, `login --provider chatgpt --headless` or `login --provider google --headless` prints a browser URL and an SSH tunnel command. Use the tunnel from the browser machine. Google requires a Desktop OAuth client and a Vertex AI project. The beta qualification covers offline responses and the callback flow. Live user consent and a live OMP subscription login remain unverified.
+
+### Try the SSH workflow
+
+Use separate installations for this example. Download and [verify the matching archives](#build-and-install) on both hosts. Run each install command from the extracted directory. Choose a trusted server and a dedicated account. The model may see selected file contents. A controller can spend model quota on requests from its runner.
+
+**On Linux x64** set `MODEL` to the same worker route as on the Mac and `IMAGE` to a local Docker image with Python 3 pinned as `repository@sha256:…`. Start with a new test project. Stop if a command fails.
+
+```sh
+mkdir "$HOME/parser-test" &&
+  printf '%s\n' 'def parse(text): return text' > "$HOME/parser-test/parser.py" &&
+  printf '%s\n' 'from parser import parse' 'assert parse(" 42 ") == 42' > "$HOME/parser-test/check.py"
+```
+
+```sh
+./sky-rs install --prefix "$HOME/sky5" --configure \
+  --engine docker --image "$IMAGE" --provider controller --model "$MODEL"
+SKY="$HOME/sky5/bin/sky-rs"
+"$SKY" doctor
+"$SKY" agent-init --scoped --project "$HOME/parser-test" \
+  --write parser.py --check-input check.py --check 'python3 -B check.py' \
+  --return-file parser.py --max-jobs 12
+```
+
+Record `policy_sha256` and the absolute installation path. `requires_ssh_controller` in the doctor's output is expected in this mode. The server pins the project, permissions and checks. Container checks have no network access. Use fixtures for services such as databases.
+
+**On the Mac** set `PIN` to that hash. Replace `linux-dev` with an OpenSSH alias with a verified host key and noninteractive access. Replace `/home/dev/sky5` with the server installation path. This example uses a local OmniRoute gateway. Set `MODEL` to the worker route and make `OMNIROUTE_API_KEY` available privately to Sky and its MCP process.
+
+```sh
+./sky-rs install --prefix "$HOME/sky5" --configure --provider omniroute --model "$MODEL"
+SKY="$HOME/sky5/bin/sky-rs"
+"$SKY" doctor
+"$SKY" target-add --target parser --host linux-dev --remote-base /home/dev/sky5 \
+  --policy-sha256 "$PIN" --controller
+"$SKY" remote-check --target parser
+"$SKY" remote-config --target parser --codex
+```
+
+`remote-check` checks the connection, mode, policy and 5 GiB free-space threshold without calling a model. After it passes, copy the printed TOML into Codex. Omit `--codex` for JSON clients such as Antigravity. Repeat `--target NAME` to expose additional registered targets. Restart the MCP client after changing the list.
+
+Call `sky_delegate` on `sky_remote` with these arguments. Use a fresh request ID for each new task.
+
+```json
+{"target":"parser","request_id":"parse-001","task":"Make parse strip whitespace and return an integer."}
+```
+
+On `SUCCEEDED`, inspect the returned `verified_artifact` or open the candidate on the runner. The project stays unchanged. After a lost response, use `sky_status` and `sky_result` with the same `target` and `request_id`. To cancel, use `sky_cancel` with that pair. Each target handles one task at a time. [Cost and quality on Skybench](RESEARCH.md)
 
 ## Build and install
 
@@ -213,4 +259,4 @@ For Docker and Podman, Sky checks that each required check command exists in the
 
 The [stage-one notes](sky-rs-stage1.md) and [recorded benchmark results](../benchmarks/results/pr22-linux-macos.json) describe earlier revisions. They do **not** establish OAuth interoperability, container isolation, performance or parity for this revision. The release notes list the qualification for the downloadable artifacts. Old release archives, research scripts and comparison harnesses are retained; they are not repackaged as native releases.
 
-Current local optimization measurements are in [sky-rs-optimization-20261129.md](sky-rs-optimization-20261129.md). They cover an earlier candidate’s dependency count, footprint, large-tree A/B, startup and macOS native-task performance.
+Historical local optimization measurements are in [sky-rs-optimization-20261129.md](sky-rs-optimization-20261129.md). They cover an earlier candidate’s dependency count, footprint, large-tree A/B, startup and macOS native-task performance.

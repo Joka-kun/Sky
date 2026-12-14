@@ -4,7 +4,19 @@
 
 [Release downloads](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.5.0.2) · [SSH setup](SKY-5-REMOTE.ru.md)
 
-The remote workflow targets a macOS Apple Silicon controller and a Linux x64 server with OpenSSH and Docker or Podman. Use the same build at both ends. The Windows x64 archive supports local use. Remote changes are returned as reviewable candidates. See the release qualification file for the combinations exercised with this build.
+The [v5 Beta qualification record](https://github.com/teo-nex/Sky/releases/download/v0.1.0-beta.5.0.2/QUALIFICATION.json) links the [three builds](https://github.com/teo-nex/Sky/actions/runs/49277199666) to source `0c93cf2`. Test counts below use the standalone Rust client feature set. Each installed archive also completed three direct and three MCP tasks using an offline model fixture.
+
+| Archive | Local checks | Rust passed / ignored | Applying a reviewed candidate |
+| --- | --- | ---: | --- |
+| macOS arm64 | Native sandbox | 682 / 7 | Local CLI `run --apply` available |
+| Linux x86-64 | Docker or Podman with a pinned image | 646 / 5 | Local CLI `run --apply` available |
+| Windows x86-64 | Docker Desktop in Linux container mode | 584 / 0 | Manual transfer |
+
+All three platforms passed upgrade and rollback checks with 4.9, 4.9.1 and 4.9.2. Install the new version separately and keep the previous MCP settings for rollback. The release includes no Linux arm64 archive.
+
+**Live SSH test.** A Mac on Apple Silicon used the local MCP server and OmniRoute to delegate a Python parser task to a Linux x64 runner with Docker. The candidate passed and the server project stayed unchanged. Use matching builds. The test only covers this SSH combination. Review remote candidates on the runner before transferring changes.
+
+**Offline coverage.** Fixtures covered server-side model access, profile rotation, policy pinning, status, cancellation, receipt recovery and headless login. Live ChatGPT and Google OAuth consent and a live OMP subscription remain unverified. [SSH walkthrough](sky-rs-port.md#ssh-and-model-access) · [Cost and quality study](RESEARCH.md)
 
 ## Sky Beta 4.9.2
 
