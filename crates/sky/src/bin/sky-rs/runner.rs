@@ -26,6 +26,7 @@ use super::{Opts, VERSION};
 const MAX_RUN_SECONDS: u64 = 630;
 
 mod acceptance;
+mod external;
 mod finish;
 mod inputs;
 mod preflight;
@@ -57,6 +58,7 @@ struct Plan {
     selection: Selection,
     scope: selection::Scope,
     baselines: BTreeMap<String, String>,
+    check_only: BTreeSet<String>,
     task_text: String,
     goal: String,
     timeout: u64,
@@ -64,6 +66,7 @@ struct Plan {
 }
 
 enum Route {
+    Antigravity,
     Relay,
     Provider(Box<config::ConfigFile>, Option<Bridge>),
 }
@@ -88,7 +91,9 @@ pub fn run(base: &Path, opts: &Opts) -> Result<(JsonValue, i32), String> {
     let plan = Plan::prepare(base, opts)?;
     // Resolve credentials before run_start. From run_start onward every error
     // must leave a terminal result, including errors during snapshot and seal.
-    let route = if opts.flag("stdio") {
+    let route = if plan.config.provider_name == "antigravity" {
+        Route::Antigravity
+    } else if opts.flag("stdio") {
         Route::Relay
     } else {
         let (worker, bridge) = plan.config.worker_route(&plan.base)?;
@@ -189,8 +194,11 @@ impl<'a> Run<'a> {
         if let Some(failure) = self.preflight(&docs)? {
             return Ok(failure);
         }
-        let exit = self.launch(route)?;
-        self.finish(&docs, &self.response(), exit)
+        if matches!(route, Route::Antigravity) {
+            return self.execute_antigravity(&docs);
+        }
+        let exit = self.launch(route, None)?;
+        self.finish(&docs, &self.response(), exit, None)
     }
 }
 fn new_run_id() -> Result<String, String> {

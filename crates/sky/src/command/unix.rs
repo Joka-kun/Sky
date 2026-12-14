@@ -263,6 +263,18 @@ fn probe_sandbox_backend(
                 guard.disarm();
                 exited = true;
                 if !status.success() {
+                    // This is the fixed /bin/echo probe. Never forward arbitrary stderr.
+                    let mut diagnostic = Vec::new();
+                    if let Some(stderr) = child.stderr.take() {
+                        let _ = stderr.take(4096).read_to_end(&mut diagnostic);
+                    }
+                    if String::from_utf8_lossy(&diagnostic)
+                        .contains("sandbox_apply: Operation not permitted")
+                    {
+                        return Err(format!(
+                            "{SANDBOX_UNAVAILABLE}: sandbox_apply: Operation not permitted (possible nested macOS sandbox)"
+                        ));
+                    }
                     return Err(SANDBOX_UNAVAILABLE.to_string());
                 }
                 break;

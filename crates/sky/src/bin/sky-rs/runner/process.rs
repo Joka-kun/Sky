@@ -58,7 +58,7 @@ impl Run<'_> {
 
         Ok(())
     }
-    pub(super) fn launch(&self, route: Route) -> Result<WorkerExit, String> {
+    pub(super) fn launch(&self, route: Route, patch: Option<&str>) -> Result<WorkerExit, String> {
         self.write_request()?;
         let Self {
             run,
@@ -69,6 +69,7 @@ impl Run<'_> {
         let config = &self.plan.config;
         let run_deadline = self.deadline();
         let (worker_config, bridge) = match route {
+            Route::Antigravity => (config.clone(), None),
             Route::Relay => {
                 let bridge = crate::provider::Bridge::relay(run.join("relay"), &config.model)?;
                 let mut worker = config.clone();
@@ -95,6 +96,7 @@ impl Run<'_> {
             trace,
             &self.plan,
             bridge.as_ref(),
+            patch,
             cancel_path.as_deref(),
             run_deadline,
         )
@@ -138,6 +140,7 @@ fn spawn_worker(
     events: &Path,
     plan: &Plan,
     bridge: Option<&crate::provider::Bridge>,
+    patch: Option<&str>,
     external_cancel: Option<&Path>,
     deadline: Instant,
 ) -> Result<WorkerExit, String> {
@@ -197,6 +200,8 @@ fn spawn_worker(
     command.env("SKY_RUN_EVENTS", events);
     if let Some(bridge) = bridge {
         command.env("SKY_WORKER_ROUTE_TOKEN", &bridge.token);
+    } else if let Some(digest) = patch {
+        command.arg("--import-sha256").arg(digest);
     } else {
         return Err("Missing isolated worker route".into());
     }

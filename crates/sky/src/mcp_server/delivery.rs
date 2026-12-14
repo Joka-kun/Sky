@@ -46,7 +46,7 @@ pub(super) fn checked_delivery<'a>(
         ),
     ];
     if let Some(result) = record.get("result") {
-        for key in ["usage", "run_id", "worker_telemetry"] {
+        for key in ["usage", "run_id", "worker_telemetry", "external_agent"] {
             if let Some(value) = result.get(key) {
                 failure.push((key.into(), value.clone()));
             }
@@ -257,6 +257,7 @@ pub(super) fn terminal_result(
             "run_id",
             "final",
             "worker_telemetry",
+            "external_agent",
         ]
         .iter(),
     ) {

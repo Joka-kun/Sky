@@ -12,6 +12,7 @@
 
 mod accounts;
 mod agent;
+mod antigravity;
 mod benchmark;
 mod bootstrap;
 mod config;
@@ -111,6 +112,7 @@ fn command_spec(command: &str) -> Option<CommandSpec> {
                 "base-url",
                 "model",
                 "provider",
+                "agy-bin",
                 "account",
                 "google-project",
                 "google-location",
@@ -154,6 +156,7 @@ fn command_spec(command: &str) -> Option<CommandSpec> {
                 "include-build-file",
                 "scoped-input-manifest",
                 "pinned-check-inputs",
+                "check-input",
                 "mcp-input-policy",
                 "mcp-input-policy-sha256",
                 "parent-feedback-control",
@@ -320,7 +323,7 @@ fn command_spec(command: &str) -> Option<CommandSpec> {
         },
         "__model-worker" => CommandSpec {
             booleans: &[],
-            values: &["run"],
+            values: &["run", "import-sha256"],
             positional_run: false,
         },
         _ => return None,
@@ -486,6 +489,8 @@ model options:
   --provider NAME              google, omniroute, omp, controller, custom or opencode-go
   --google-project ID          Vertex AI project (optional --google-location REGION)
   --account NAME               saved gateway profile (repeat for round-robin)
+  --provider antigravity      external agy worker (scoped candidates only)
+  --agy-bin PATH               absolute path to the installed agy CLI
   --provider controller        runner receives inference over SSH from the controller
   --base-url URL               provider or local gateway URL
   --model MODEL                model name
@@ -548,6 +553,7 @@ options:
   --scoped                     snapshot only declared inputs
   --exclude-media              omit common media files
   --read PATH                  additional exact scoped input (repeatable)
+  --check-input PATH           private check input for agy (repeatable)
   --stdio                      use the framed stdio model relay
 "#
         }

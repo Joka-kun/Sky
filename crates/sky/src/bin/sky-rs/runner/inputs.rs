@@ -167,6 +167,17 @@ impl Plan {
         };
         let engine = engine::resolve(opts.one("engine"), engine::installed(&base).as_deref())?;
 
+        if config.provider_name == "antigravity"
+            && (!opts.flag("scoped")
+                || opts.flag("apply")
+                || opts.flag("stdio")
+                || opts.one("parent-feedback-control").is_some()
+                || engine == Engine::Host)
+        {
+            return Err(
+                "Antigravity requires --scoped, isolated checks and candidate-only delivery".into(),
+            );
+        }
         let task_file = opts.one("task-file");
         let task_stdin = if opts.flag("task-stdin") {
             use std::io::Read;
@@ -211,7 +222,17 @@ impl Plan {
             &build_files,
         )?;
         let scoped = opts.flag("scoped");
-        let reads = opts.all("read");
+        let mut reads = opts.all("read");
+        let private = opts.all("check-input");
+        if !private.is_empty() && config.provider_name != "antigravity" {
+            return Err("run --check-input requires --provider antigravity".into());
+        }
+        let check_only: BTreeSet<_> = pinned
+            .keys()
+            .cloned()
+            .chain(private.iter().cloned())
+            .collect();
+        reads.extend(private);
         let input_names = scoped_names(opts, &reads, &writes, task_file, &pinned, scoped)?;
         let selection = selection::select_with(
             &project,
@@ -252,6 +273,13 @@ impl Plan {
                 (contract::inline_goal(task), task)
             }
         };
+        if config.provider_name == "antigravity"
+            && check_only
+                .iter()
+                .any(|name| scope.writable.contains(name) || task_file == Some(name.as_str()))
+        {
+            return Err("Check-only inputs cannot be writable or used as the task".into());
+        }
         let baselines = selection.baselines();
         for (name, expected) in &pinned {
             if scope.writable.contains(name) || baselines.get(name) != Some(expected) {
@@ -269,6 +297,7 @@ impl Plan {
             selection,
             scope,
             baselines,
+            check_only,
             task_text,
             goal,
             timeout,

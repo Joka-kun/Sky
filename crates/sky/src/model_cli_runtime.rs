@@ -105,31 +105,11 @@ pub fn run(
     let client =
         Client::open(inputs.config).map_err(|e| report_startup_failure("open_model_client", &e))?;
 
-    // 3. Open root and create private states
-    let root = Root::open(project).map_err(|e| report_startup_failure("open_project_root", &e))?;
-    let session_private = private_state::create(&root, state)
-        .map_err(|e| report_startup_failure("create_private_state", &e))?;
-
-    let prepared_path = state.join("prepared");
-    let session_path = state.join("session");
-
-    let prepared = Prepared::open(project, sealed, policy, &prepared_path)
-        .map_err(|e| report_startup_failure("prepare_workspace", &e))?;
-    let mut tools = Tools::open(prepared, &session_path)
-        .map_err(|e| report_startup_failure("open_worker_tools", &e))?;
-
-    // 4. Cancel file setup via Root::create
-    let cancel_initial = session_private
-        .create("cancel", b"0", 0o600)
-        .map_err(|e| report_startup_failure("create_cancel_file", &e))?;
-
-    let pinned_dev = cancel_initial.dev;
-    let pinned_inode = cancel_initial.inode;
-
-    let (cancelled_flag, _guard) =
-        spawn_cancel_observer(session_private, pinned_dev, pinned_inode, None)
-            .map_err(|_| report_startup_failure("start_cancel_observer", ""))?;
-
+    let ToolSession {
+        mut tools,
+        cancelled_flag,
+        _guard,
+    } = open_tools(project, sealed, policy, state)?;
     // 5. Calculate deadline: min(now + timeout, tools.deadline())
     let requested_deadline = crate::model_client::Deadline::after_millis(request.timeout_ms)
         .ok_or_else(|| report_startup_failure("create_request_deadline", ""))?;
@@ -153,30 +133,7 @@ pub fn run(
         ),
     );
 
-    if outcome.error.is_none()
-        && let Some(turn) = outcome
-            .turns
-            .last()
-            .filter(|turn| crate::model_completion::verified(turn, &validated.draft.checks))
-    {
-        let proof = turn
-            .tool_results
-            .last()
-            .and_then(|verification| verification.get("revision").and_then(JsonValue::as_str))
-            .ok_or_else(|| "Missing verification revision".to_string())
-            .and_then(|revision| {
-                let receipt = tools.candidate_receipt(revision)?;
-                Root::open(state)?.create(
-                    "VERIFIED-CANDIDATE.json",
-                    crate::json::stringify(&receipt).as_bytes(),
-                    0o600,
-                )
-            });
-        if proof.is_err() {
-            outcome.error = Some("INTEGRITY_ERROR".to_string());
-        }
-    }
-
+    record_verification(&mut outcome, &tools, state, &validated.draft.checks);
     let tools_used = tools.used();
     let terminal = tools.is_terminal();
 
@@ -214,3 +171,79 @@ pub use delivery::run_native_delivery;
 mod ui;
 use ui::ui_runtime_install_adapters;
 use ui::ui_runtime_load_and_attach;
+
+mod imported;
+pub use imported::verify_import;
+
+struct ToolSession {
+    tools: Tools<'static, 'static>,
+    cancelled_flag: Arc<AtomicBool>,
+    _guard: cancellation::CancelObserverGuard,
+}
+fn open_tools(
+    project: &Path,
+    sealed: &str,
+    policy: &Policy,
+    state: &Path,
+) -> Result<ToolSession, &'static str> {
+    let root = Root::open(project).map_err(|e| report_startup_failure("open_project_root", &e))?;
+    let session_private = private_state::create(&root, state)
+        .map_err(|e| report_startup_failure("create_private_state", &e))?;
+
+    let prepared_path = state.join("prepared");
+    let session_path = state.join("session");
+
+    let prepared = Prepared::open(project, sealed, policy, &prepared_path)
+        .map_err(|e| report_startup_failure("prepare_workspace", &e))?;
+    let tools = Tools::open(prepared, &session_path)
+        .map_err(|e| report_startup_failure("open_worker_tools", &e))?;
+
+    // Watch only the pinned cancellation marker.
+    let cancel_initial = session_private
+        .create("cancel", b"0", 0o600)
+        .map_err(|e| report_startup_failure("create_cancel_file", &e))?;
+
+    let pinned_dev = cancel_initial.dev;
+    let pinned_inode = cancel_initial.inode;
+
+    let (cancelled_flag, _guard) =
+        spawn_cancel_observer(session_private, pinned_dev, pinned_inode, None)
+            .map_err(|_| report_startup_failure("start_cancel_observer", ""))?;
+
+    Ok(ToolSession {
+        tools,
+        cancelled_flag,
+        _guard,
+    })
+}
+
+fn record_verification(
+    outcome: &mut model_loop::Outcome,
+    tools: &Tools,
+    state: &Path,
+    checks: &[String],
+) {
+    if outcome.error.is_none()
+        && let Some(turn) = outcome
+            .turns
+            .last()
+            .filter(|turn| crate::model_completion::verified(turn, checks))
+    {
+        let proof = turn
+            .tool_results
+            .last()
+            .and_then(|verification| verification.get("revision").and_then(JsonValue::as_str))
+            .ok_or_else(|| "Missing verification revision".to_string())
+            .and_then(|revision| {
+                let receipt = tools.candidate_receipt(revision)?;
+                Root::open(state)?.create(
+                    "VERIFIED-CANDIDATE.json",
+                    crate::json::stringify(&receipt).as_bytes(),
+                    0o600,
+                )
+            });
+        if proof.is_err() {
+            outcome.error = Some("INTEGRITY_ERROR".to_string());
+        }
+    }
+}

@@ -6,6 +6,8 @@ Sky lets an agent delegate a coding task with a list of files it can change and 
 
 **New in v5** — keep the project and its dependencies on a Linux server. Your agent can run on a Mac, select a named SSH target and review the result without a local clone. The server controls file access, checks and job limits.
 
+**Test branch** · [Run Antigravity CLI as a Sky worker](docs/ANTIGRAVITY-TEST.ru.md) and check the macOS sandbox before inference. Build this branch for the experiment. The release downloads below still point to 5.0.2.
+
 ## Choose where the project lives
 
 | Project | How to start | Where checks run |

@@ -63,12 +63,14 @@ impl Run<'_> {
         let engine = self.plan.engine;
         let (started, check_backend, run_deadline) =
             (self.started, self.check_backend, self.deadline());
-        if matches!(engine, Engine::Podman | Engine::Docker)
-            && docs
-                .policy
-                .checks
-                .iter()
-                .any(|row| !sky::builtin_check::supported(&row.argv))
+        if matches!(
+            engine,
+            Engine::Podman | Engine::Docker | Engine::NativeMacos
+        ) && docs
+            .policy
+            .checks
+            .iter()
+            .any(|row| !sky::builtin_check::supported(&row.argv))
         {
             let paths = sky::command::CommandPaths {
                 workspace: public.clone(),
@@ -78,6 +80,15 @@ impl Run<'_> {
             let observed = Instant::now();
             let preflight =
                 cancellable_preflight(run, cancel_path.as_deref(), run_deadline, |cancel| {
+                    if engine == Engine::NativeMacos {
+                        return config::check_isolation(
+                            base,
+                            "native_macos",
+                            cancel,
+                            sky::model_client::Deadline::At(run_deadline),
+                        )
+                        .map(|()| None);
+                    }
                     sky::container_engine::missing_check_executable(
                         &docs.policy.checks,
                         &paths,
@@ -129,7 +140,11 @@ impl Run<'_> {
                         util::set_field(
                             &mut result,
                             "next_step",
-                            s("Run sky doctor and verify the configured OCI engine and image."),
+                            s(if engine == Engine::NativeMacos {
+                                "Run sky-rs doctor from the MCP launch environment. Start Sky outside a nested macOS sandbox or use an isolated container engine."
+                            } else {
+                                "Run sky-rs doctor and verify the configured OCI engine and image."
+                            }),
                         );
                     }
                     Some((result, exit))
@@ -137,6 +152,13 @@ impl Run<'_> {
             };
             if let Some((mut result, exit)) = failure {
                 util::set_field(&mut result, "usage", before_worker_usage());
+                if config.provider_name == "antigravity" {
+                    util::set_field(
+                        &mut result,
+                        "external_agent",
+                        crate::antigravity::Report::default().json(),
+                    );
+                }
                 record_cancel_source(&mut result, cancel_path.as_deref());
                 persist_terminal_failure(run, trace, &result)?;
                 return Ok(Some((result, exit)));
