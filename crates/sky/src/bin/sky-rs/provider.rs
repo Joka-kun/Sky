@@ -64,7 +64,7 @@ pub struct Bridge {
     pub url: String,
     pub token: String,
     pub omit_none_effort: bool,
-    port: u16,
+    pub(super) port: u16,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -91,13 +91,33 @@ impl Bridge {
         )
     }
 
+    pub fn ssh_relay(
+        root: PathBuf,
+        model: &str,
+        reader: impl Read + Send + 'static,
+    ) -> Result<Self, String> {
+        Self::listen(
+            Upstream::Relay(super::relay::Relay::with_reader(root, reader)?),
+            model,
+            TURN_TIMEOUT,
+        )
+    }
+
     pub fn chatgpt(base: PathBuf, model: &str, seconds: u64) -> Result<Self, String> {
         Self::listen(Upstream::ChatGpt(base), model, Duration::from_secs(seconds))
     }
 
     pub fn start(base: &str, model: &str, key_env: &str, provider: &str) -> Result<Self, String> {
-        let upstream = endpoint(base)?;
         let secret = std::env::var(key_env).map_err(|_| "Missing provider credential")?;
+        Self::with_secret(base, model, secret, provider)
+    }
+    pub fn with_secret(
+        base: &str,
+        model: &str,
+        secret: String,
+        provider: &str,
+    ) -> Result<Self, String> {
+        let upstream = endpoint(base)?;
         if secret.is_empty() || secret.len() > 4096 || !secret.bytes().all(|b| b.is_ascii_graphic())
         {
             return Err("Invalid provider credential".into());

@@ -255,6 +255,8 @@ pub fn uninstall(prefix: &Path, opts: &Opts) -> Result<JsonValue, String> {
         "runtime/python.path",
         "auth/session.lock",
         "auth/chatgpt.json",
+        "auth/profiles.json",
+        "runtime/targets.json",
         "auth/host-id",
     ]
     .into_iter()

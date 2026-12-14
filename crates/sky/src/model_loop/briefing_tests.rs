@@ -262,3 +262,57 @@ fn archived_task_file_does_not_override_supplied_goal() {
         assert!(system.contains("complete:true"));
     }
 }
+
+#[test]
+fn exact_user_brief_is_sent_once_and_followup_is_kept() {
+    let mut d = draft();
+    let task = "Preserve café and 🙂 exactly, including the final newline.";
+    d.goal = format!("{task}\nVerify the candidate.");
+    d.requirements[0].source = "user".into();
+    d.requirements[0].text = task.into();
+    let input = |text| {
+        J::Object(vec![
+            ("role".into(), J::String("user".into())),
+            ("content".into(), J::String(String::from(text))),
+        ])
+    };
+    let followup = input("Keep the log.");
+    let compiled = compile_briefing_messages(
+        &d,
+        &J::Array(vec![input(task), followup.clone()]),
+        false,
+        &Default::default(),
+    );
+    let items = compiled.as_array().unwrap();
+    assert_eq!(items.len(), 4);
+    assert_eq!(items[2], input(task));
+    assert_eq!(items[3], followup);
+    let brief = items[1].get("content").unwrap().as_str().unwrap();
+    assert_eq!(json::stringify(&compiled).matches(task).count(), 1);
+    assert!(brief.contains(super::USER_TASK));
+    assert_eq!(d.requirements[0].text, task);
+    assert_eq!(d.goal, format!("{task}\nVerify the candidate."));
+    assert!(brief.contains("Verify the candidate."));
+    let other = compile_briefing_messages(
+        &d,
+        &J::Array(vec![input("Different request")]),
+        false,
+        &Default::default(),
+    );
+    assert_eq!(other.as_array().unwrap()[2], input("Different request"));
+    let mut annotated = input(task);
+    if let J::Object(fields) = &mut annotated {
+        fields.push(("name".into(), J::String("reviewer".into())));
+    }
+    let raw = [annotated];
+    assert!(super::scoped_goal(&d, &raw).is_none());
+    d.goal = format!("{task} with more detail");
+    let raw = [input(task)];
+    assert!(super::scoped_goal(&d, &raw).is_none());
+    d.goal = task.into();
+    d.requirements[0].source = "TASK.md".into();
+    assert!(super::scoped_goal(&d, &raw).is_none());
+    d.requirements[0].source = "user".into();
+    d.requirements.push(d.requirements[0].clone());
+    assert!(super::scoped_goal(&d, &raw).is_none());
+}

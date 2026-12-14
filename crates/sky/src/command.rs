@@ -65,6 +65,19 @@ pub fn uses_macos_sandbox() -> bool {
 
 #[cfg(target_os = "macos")]
 pub fn probe_macos_sandbox(root: &std::path::Path) -> Result<(), String> {
+    probe_macos_sandbox_until(
+        root,
+        &std::sync::atomic::AtomicBool::new(false),
+        crate::model_client::Deadline::Unlimited,
+    )
+}
+
+#[cfg(target_os = "macos")]
+pub fn probe_macos_sandbox_until(
+    root: &std::path::Path,
+    cancel: &std::sync::atomic::AtomicBool,
+    deadline: crate::model_client::Deadline,
+) -> Result<(), String> {
     let paths = crate::command_spec::CommandPaths {
         workspace: root.join("workspace"),
         scratch: root.join("scratch"),
@@ -87,12 +100,7 @@ exit 0"#
         cwd: ".".into(),
         timeout: 15,
     };
-    let result = unix::execute_until_macos_native(
-        &row,
-        &paths,
-        &std::sync::atomic::AtomicBool::new(false),
-        crate::model_client::Deadline::Unlimited,
-    )?;
+    let result = unix::execute_until_macos_native(&row, &paths, cancel, deadline)?;
     if result.exit_code != Some(0) || result.timed_out || result.output_truncated {
         return Err(format!("{SANDBOX_UNAVAILABLE}: {}", result.stderr));
     }

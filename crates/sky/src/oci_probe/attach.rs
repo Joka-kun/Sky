@@ -280,16 +280,16 @@ where
     }
 
     let mut backoff = std::time::Duration::from_millis(25);
-    for idx in 0..NATIVE_ATTACH_INSPECTION_SLOTS {
+    for (idx, inspection) in inspections.iter_mut().enumerate() {
         let min_budget = if idx == 0 {
             std::time::Duration::from_millis(34000)
         } else {
             std::time::Duration::from_millis(25750)
         };
         barrier_budget(cancel, deadline, min_budget)?;
-        inspections[idx] = Some(probe()?);
+        *inspection = Some(probe()?);
         barrier_budget(cancel, deadline, std::time::Duration::from_millis(1000))?;
-        let inspect_ref = match inspections[idx].as_ref() {
+        let inspect_ref = match inspection.as_ref() {
             Some(actual) => actual,
             None => return Err(INVALID_NATIVE_ATTACH),
         };

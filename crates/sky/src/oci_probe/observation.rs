@@ -129,8 +129,8 @@ pub(super) fn validate_capture_slots(
     slots: &[Option<&mut Capture>; NATIVE_OBSERVATION_SETTLEMENT_SLOTS],
 ) -> Result<bool, &'static str> {
     let mut any_pending_child = false;
-    for idx in 0..NATIVE_OBSERVATION_SETTLEMENT_SLOTS {
-        if let Some(cap) = slots[idx].as_ref() {
+    for slot in slots.iter() {
+        if let Some(cap) = slot.as_ref() {
             if cap.stdout.len() > 65536 || cap.stderr.len() > 65536 {
                 return Err(NATIVE_ATTACH_BOUNDS);
             }
@@ -183,8 +183,8 @@ impl<'root> NativeManagedCommand<'root> {
         let mut mut_slots = native_observation_slots(&mut self.capture);
 
         let mut defer_all_further = false;
-        for idx in 0..NATIVE_OBSERVATION_SETTLEMENT_SLOTS {
-            let cap = match mut_slots[idx].as_mut() {
+        for (idx, slot) in mut_slots.iter_mut().enumerate() {
+            let cap = match slot.as_mut() {
                 Some(c) => c,
                 None => continue,
             };
@@ -491,41 +491,42 @@ pub(super) fn validate_observation_report(
 }
 
 fn build_slot_json(slot: &NativePendingChildSettlement) -> crate::json::JsonValue {
-    let mut fields = Vec::new();
-    fields.push((
-        String::from("child_pid"),
-        crate::json::JsonValue::Number(slot.child_pid.to_string()),
-    ));
-    fields.push((
-        String::from("child_reaped"),
-        crate::json::JsonValue::Bool(slot.child_reaped),
-    ));
-    fields.push((
-        String::from("exit_code"),
-        match slot.exit_code {
-            Some(ec) => crate::json::JsonValue::Number(ec.to_string()),
-            None => crate::json::JsonValue::Null,
-        },
-    ));
-    fields.push((
-        String::from("signals_before_reap"),
-        crate::json::JsonValue::Number(String::from("0")),
-    ));
-    fields.push((
-        String::from("signals_after_reap"),
-        crate::json::JsonValue::Number(String::from("0")),
-    ));
-    fields.push((
-        String::from("error"),
-        match slot.error {
-            Some(e) => crate::json::JsonValue::String(String::from(e)),
-            None => crate::json::JsonValue::Null,
-        },
-    ));
-    fields.push((
-        String::from("execution_authority"),
-        crate::json::JsonValue::Bool(false),
-    ));
+    let fields = vec![
+        (
+            String::from("child_pid"),
+            crate::json::JsonValue::Number(slot.child_pid.to_string()),
+        ),
+        (
+            String::from("child_reaped"),
+            crate::json::JsonValue::Bool(slot.child_reaped),
+        ),
+        (
+            String::from("exit_code"),
+            match slot.exit_code {
+                Some(ec) => crate::json::JsonValue::Number(ec.to_string()),
+                None => crate::json::JsonValue::Null,
+            },
+        ),
+        (
+            String::from("signals_before_reap"),
+            crate::json::JsonValue::Number(String::from("0")),
+        ),
+        (
+            String::from("signals_after_reap"),
+            crate::json::JsonValue::Number(String::from("0")),
+        ),
+        (
+            String::from("error"),
+            match slot.error {
+                Some(e) => crate::json::JsonValue::String(String::from(e)),
+                None => crate::json::JsonValue::Null,
+            },
+        ),
+        (
+            String::from("execution_authority"),
+            crate::json::JsonValue::Bool(false),
+        ),
+    ];
     crate::json::JsonValue::Object(fields)
 }
 
@@ -573,37 +574,38 @@ fn build_command_json(cmd: &NativeCommandObservation) -> crate::json::JsonValue 
 }
 
 fn build_entry_json(entry: &NativeEntryObservation) -> crate::json::JsonValue {
-    let mut fields = Vec::new();
-    fields.push((
-        String::from("index"),
-        crate::json::JsonValue::Number(entry.index.to_string()),
-    ));
-    fields.push((
-        String::from("nonce"),
-        crate::json::JsonValue::String(entry.nonce.clone()),
-    ));
-    fields.push((
-        String::from("deferred"),
-        crate::json::JsonValue::Bool(entry.deferred),
-    ));
-    fields.push((
-        String::from("error"),
-        match entry.error {
-            Some(e) => crate::json::JsonValue::String(String::from(e)),
-            None => crate::json::JsonValue::Null,
-        },
-    ));
-    fields.push((
-        String::from("execution_authority"),
-        crate::json::JsonValue::Bool(false),
-    ));
-    fields.push((
-        String::from("command"),
-        match &entry.command {
-            Some(cmd) => build_command_json(cmd),
-            None => crate::json::JsonValue::Null,
-        },
-    ));
+    let fields = vec![
+        (
+            String::from("index"),
+            crate::json::JsonValue::Number(entry.index.to_string()),
+        ),
+        (
+            String::from("nonce"),
+            crate::json::JsonValue::String(entry.nonce.clone()),
+        ),
+        (
+            String::from("deferred"),
+            crate::json::JsonValue::Bool(entry.deferred),
+        ),
+        (
+            String::from("error"),
+            match entry.error {
+                Some(e) => crate::json::JsonValue::String(String::from(e)),
+                None => crate::json::JsonValue::Null,
+            },
+        ),
+        (
+            String::from("execution_authority"),
+            crate::json::JsonValue::Bool(false),
+        ),
+        (
+            String::from("command"),
+            match &entry.command {
+                Some(cmd) => build_command_json(cmd),
+                None => crate::json::JsonValue::Null,
+            },
+        ),
+    ];
     crate::json::JsonValue::Object(fields)
 }
 
@@ -617,23 +619,24 @@ pub(crate) fn native_observation_json(
         entries_arr.push(build_entry_json(entry));
     }
 
-    let mut root_fields = Vec::new();
-    root_fields.push((
-        String::from("schema_version"),
-        crate::json::JsonValue::Number(String::from("1")),
-    ));
-    root_fields.push((
-        String::from("execution_authority"),
-        crate::json::JsonValue::Bool(false),
-    ));
-    root_fields.push((
-        String::from("vm_quiescence_proved"),
-        crate::json::JsonValue::Bool(false),
-    ));
-    root_fields.push((
-        String::from("entries"),
-        crate::json::JsonValue::Array(entries_arr),
-    ));
+    let root_fields = vec![
+        (
+            String::from("schema_version"),
+            crate::json::JsonValue::Number(String::from("1")),
+        ),
+        (
+            String::from("execution_authority"),
+            crate::json::JsonValue::Bool(false),
+        ),
+        (
+            String::from("vm_quiescence_proved"),
+            crate::json::JsonValue::Bool(false),
+        ),
+        (
+            String::from("entries"),
+            crate::json::JsonValue::Array(entries_arr),
+        ),
+    ];
 
     let root_val = crate::json::JsonValue::Object(root_fields);
     let s = crate::json::stringify(&root_val);

@@ -210,10 +210,7 @@ pub(super) fn traverse_node(
 
     ax_begin(ctx, el)?;
 
-    let role = match get_string_attr(ctx, el, &attrs.role)? {
-        Some(r) => r,
-        None => String::new(),
-    };
+    let role = get_string_attr(ctx, el, &attrs.role)?.unwrap_or_default();
     let subrole_read = read_subrole(ctx, el, attrs)?;
     let subrole_class = match subrole_read {
         SubroleRead::Present(c) => c,
@@ -255,10 +252,7 @@ pub(super) fn traverse_node(
     // non-editable AXStaticText belonging to the same pinned window and wholly
     // inside the current clip. Never fall back to the target's own current
     // AXValue as its label.
-    let mut label = match get_string_attr(ctx, el, &attrs.title)? {
-        Some(s) => s,
-        None => String::new(),
-    };
+    let mut label = get_string_attr(ctx, el, &attrs.title)?.unwrap_or_default();
     if label.is_empty()
         && let Some(d) = get_string_attr(ctx, el, &attrs.description)?
     {
@@ -268,10 +262,7 @@ pub(super) fn traverse_node(
         && let Some(tuie) = copy_attr(ctx, el, &attrs.title_ui_element)?
         && validate_title_ui_element(ctx, pid, pinned_window, &tuie, attrs, viewport, r)?
     {
-        let mut t = match get_string_attr(ctx, &tuie, &attrs.value)? {
-            Some(v) => v,
-            None => String::new(),
-        };
+        let mut t = get_string_attr(ctx, &tuie, &attrs.value)?.unwrap_or_default();
         if t.is_empty()
             && let Some(s) = get_string_attr(ctx, &tuie, &attrs.title)?
         {
@@ -283,10 +274,7 @@ pub(super) fn traverse_node(
         return Err(UiEngineCode::BoundsExceeded);
     }
 
-    let enabled = match get_bool_attr(ctx, el, &attrs.enabled)? {
-        Some(b) => b,
-        None => false,
-    };
+    let enabled = get_bool_attr(ctx, el, &attrs.enabled)?.unwrap_or_default();
 
     let role_enum = role_to_enum(&role);
 

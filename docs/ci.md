@@ -1,5 +1,9 @@
 # Sky CI on owned machines
 
+For the shipped v5 Beta, see [the build run](https://github.com/teo-nex/Sky/actions/runs/49277199666) and [qualification by platform](PLATFORMS.md). When preparing a v5 change, check that the integration head contains the release tag. The [development guide](DEVELOPMENT.ru.md) gives the command.
+
+## Integration workflow
+
 `dev/main` is the integration branch. Feature PRs target `dev/main`. The
 pre-release PR targets `main` from `dev/main` after the three platform
 statuses have passed for its head SHA. Feature-branch pushes do not queue

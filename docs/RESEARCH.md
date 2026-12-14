@@ -1,43 +1,71 @@
-# Sky research and benchmarks
+# Skybench · Sky v5 Beta over SSH
 
-## Skybench for Beta 4.8.9
+14 December 2026 · Build 5.0.2 · [Русский](RESEARCH.ru.md) · [Aggregate data](../research/skybench-v5.json) · [Previous studies](RESEARCH-ARCHIVE.md)
 
-The four configurations each ran 49 attempts on the same 19 Linux tasks. Sky 4.8.9 passed 45 strict checks, Sky 4.8.8 passed 38, clean Codex passed 44 and the personal Codex profile passed 45. Independent regrading of delivered files agreed on all 196 outcomes. The release report includes failed attempts in its API-equivalent costs. It breaks down parent and worker usage, cached input, output and elapsed time. The report and data are public release downloads. [Report (RU)](https://github.com/teo-nex/Sky/releases/download/v0.1.0-beta.4.8.9/BENCHMARK.ru.md) · [Machine-readable results](https://github.com/teo-nex/Sky/releases/download/v0.1.0-beta.4.8.9/BENCHMARK.json)
+**What changed after v5 build 5.0.1 was withdrawn?** In the repeat, the parent made 147 model calls, down from 190. Estimated cost per accepted solution fell from $0.054201 to $0.033719. The repeat passed 44 of 49 runs. Sky 4.9.2 passed 47, and both Codex profiles passed all 49.
 
-### Tokens and cost
+The two corrected v5 series used the same binaries. Neither established savings at equal quality against 4.9.2. The first matched the pass count but lacked usage for a worker call. The repeat had complete input and output counts but missed the 47-pass threshold. Sky v5 ships as a beta for the SSH workflow.
 
-| Configuration | Input tokens (including cached reads) | Output tokens | Input + output |
-| --- | ---: | ---: | ---: |
-| Sky 4.8.9, parent and worker | 2,669,582 | 60,167 | 2,729,749 |
-| Codex, clean | 3,866,060 | 81,739 | 3,947,799 |
-| Codex, personal profile | 12,598,502 | 112,935 | 12,711,437 |
+## Results
 
-Across all attempts, Sky used 30.9% fewer tokens than clean Codex and 78.5% fewer than the personal profile. Against clean Codex the corresponding API-equivalent cost reduction was 55.6–55.8%. Model rates and the cached share of input affect that figure. The project targets 50–99% token savings on suitable tasks. This comparison measures aggregate usage across the 19 tasks and does not establish a 99% reduction.
+Each series covers 19 tasks with repeats, giving 49 graded runs. The prices below include rejected results and retries. Divide the entire series cost by its number of accepted solutions. A dagger marks estimates with one unmetered call.
 
-## Historical research edition
+| Series | Accepted | Metered / calls | Total | Per accepted | Median (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| v5 SSH · first | 47/49 | 312/313 | $1.748377† | $0.037200† | 42.5 |
+| v5 SSH · repeat | 44/49 | 304/304 | $1.483625 | $0.033719 | 41.7 |
+| 4.9.2 · local | 47/49 | 306/306 | $1.787006 | $0.038021 | 40.8 |
+| Codex Clean | 49/49 | 222/222 | $4.478498 | $0.091398 | 29.8 |
+| Codex Bloated | 49/49 | 217/217 | $4.937907 | $0.100774 | 30.3 |
+| v5 SSH · withdrawn | 45/49 | 354/354 | $2.439023 | $0.054201 | 52.2 |
 
-The complete report is available in **[English](research/REPORT.en.md)** and **[Russian](research/REPORT.ru.md)**. The local HTML editions are available in [English](../site/research/en/index.html) or [Русский](../site/research/ru/index.html).
+The first corrected v5 series needed 50 attempts. A worker stream timed out (HTTP 499) and a retry completed. Only 312 of 313 calls returned usage. With the stated cache assumptions, the first price is a lower bound. Across the two series the result was **91/98**, at least **$3.232002** in total. Both measurements appear separately above.
 
-The November research edition was prepared before Sky opened its repository. It publishes the accepted aggregates and methods. The underlying raw traces, private graders, full task payloads and reference repairs remain outside the edition.
+The 4.9.2 comparison uses all 49 runs on a working setup. Four extra infrastructure attempts failed during port forwarding or local checks. Including them raises the observed total to $2.066349 across 53 attempts, with one missing usage record. Both versions of this baseline are in the JSON.
 
-## Cohorts stay separate
+## Where the money went
 
-- v359: 24 authored engineering tasks, 192 main executions, 96 pairs; fully audited logical accounting, zero unknown usage; all functional checks pass, strict Sky 96/96 and mini 91/96. Not a clean external holdout.
-- Linux function 400: complete accounting and quality; Luna token reduction unconfirmed by its interval; DeepSeek has lower tokens with a quality tradeoff.
-- Windows function 400: complete accounting, two original unobserved quality outcomes; later diagnostic grades do not replace them.
-- Additional function repeats: 800 per host, all quality outcomes observed; one unknown-usage attempt per host, all-attempt totals null.
-- Native worker v332–v345: 2,113 closed pairs out of 2,400 planned, 200 task identities, operational unknown 13; historical partial study, not the v359 runtime.
-- Historical official SWE-bench Multilingual evaluator sample: five qualified cases, zero agent model results on those issues. Later beta.2 Go/JavaScript/Rust real-repository integration is a separate acceptance record, not paired research or a SWE-bench score.
-- Recovered archives: six campaigns dated 8–16 October 2026; original file counts and selected preservation hashes, no fresh full raw/usage re-audit or current-beta performance claim. [Inventory](../research/historical-index.json).
+| Series | Astra calls | Astra cost | Luna calls | Luna cost |
+| --- | ---: | ---: | ---: | ---: |
+| v5 SSH · first | 152 | $1.702136 | 161 | $0.046241† |
+| v5 SSH · repeat | 147 | $1.444174 | 157 | $0.039451 |
+| 4.9.2 · local | 147 | $1.734461 | 159 | $0.052545 |
+| v5 SSH · withdrawn | 190 | $2.385406 | 164 | $0.053617 |
 
-## Rebuild the presentation
+The withdrawn build spent $0.65202 more than 4.9.2. Parent calls accounted for $0.65095 of that difference. The fix lets the parent use the final delegation receipt directly and avoids repeating task text in worker instructions. A client that has a terminal receipt can review the candidate immediately. After a disconnect, recover by the original target and request ID.
 
-Run `python3 research/build.py` from the repository root. It uses only the standard library and builds both languages from shared aggregates and authored bilingual text. To rebuild PDF editions, use `python3 research/render_pdf.py` in an environment with ReportLab. The local HTML edition needs no JavaScript or build service.
+- **Against 4.9.2** the repeat cost 11.32% less per accepted solution. A paired 95% bootstrap interval for savings ran from −4.72% to +25.40%. Both higher and lower costs are plausible.
+- **Against Codex** the same repeat cost 63.11% less per accepted solution than Clean and 66.54% less than Bloated. Those controls passed five more runs. They were recorded earlier on the same task set, without a new simultaneous run.
+- **Cache sensitivity** matters. Pricing the same token counts at fresh-input rates makes v5 **7.08% more expensive** per accepted solution than 4.9.2. This calculation changes prices only.
+- **Quality** varied across tasks. Both versions passed 42 of the same runs, only v5 passed two and only 4.9.2 passed five. All five v5 misses passed public checks and failed hidden checks. Three involved research and two involved 3D work. A successful worker receipt still needs review.
 
-The analysis and raw audit were performed before this presentation build. Regenerating pages does not rerun agents or graders. Aggregate data: [evidence.json](../research/evidence.json); result table: [CSV](../site/research/downloads/results.csv).
+## How to read the comparison
 
-The v359 measurements belong to their historical platform snapshots. Beta.2 subsequently unified the sources and recorded its own repository-integration results. The 4.8.9 comparison above measures the current native client.
+Codex CLI 0.177.4 used Astra 6.3 at high effort as the parent or solo agent. Clean used a minimal profile. Bloated included additional instructions and skills. Sky delegated to Luna 6 at high effort. The controls and 4.9.2 ran on a Mac. For 4.9.2, 40 runs used the native sandbox and nine used Podman. Sky v5 used a Mac controller and a Linux x64 runner over SSH with Docker. The protocol, isolation and execution host changed together, so this study cannot isolate the cost of SSH.
 
-Ratios are `Sky logical tokens / mini logical tokens`: 0.690× means approximately 31% fewer tokens, not a release version. Host-specific estimates do not establish an operating-system effect. Experiment IDs, source snapshot IDs and semantic release tags are distinct.
+The final files were checked in the same Linux environment on fresh copies. Acceptance required a completed turn, adherence to the protocol and file scope, and passing public and hidden checks. Sky receipts and delivered artifacts were cross-checked. Median time includes the parent, worker and retries, excluding setup, gaps between attempts and external grading.
 
-The archive inventory is available as [JSON](../research/historical-index.json) and [CSV](../site/research/downloads/historical-index.csv); its counts must not be summed into the matched experiment.
+The interval uses 20,000 paired draws of 19 tasks with replacement (seed 20261214). All repeats of a task stay together. For the interval, unresolved cache reads in the 4.9.2 baseline receive the cheaper cached rate. The point estimate uses the main pricing rule below. The 49 runs are repeated measurements on a small bank.
+
+### Pricing
+
+Fixed study rates in USD per million tokens. These estimates exclude subscription charges, machines and human review.
+
+| Model | Fresh input | Cache read | Output | 30 min write |
+| --- | ---: | ---: | ---: | ---: |
+| Astra 6.3 high | 8 | 0.4 | 40 | 10 |
+| Luna 6 high | 0.1 | 0.01 | 0.5 | 0.125 |
+
+Count input only once. Subtract reported cache reads and writes from input, then price the remainder at the fresh rate. Missing read counts are priced as fresh. No separate write fee is added without a reported write. Output includes reasoning. A missing request total remains unknown. In the JSON, `unknown_read` counts input tokens with unknown cache status, `unspecified_write` counts calls without a write counter and `missing` counts calls without usage. `no_cache` reprices all input at the fresh rate.
+
+## Check the numbers
+
+Run this from the repository root with Python 3. No provider access is needed.
+
+```sh
+python3 -B research/verify_skybench_v5.py
+```
+
+The [verifier](../research/verify_skybench_v5.py) recomputes role costs, totals and per-pass comparisons from [aggregate counters](../research/skybench-v5.json). It cannot rerun private tasks, grade individual outputs or reconstruct the bootstrap interval. Prompts, profiles, model traces, hidden tests and reference answers stay private.
+
+The [study build](https://github.com/teo-nex/Sky/commit/ebac4cb99e775cd3b0e8107d2581bfc68548626c) and [released build](https://github.com/teo-nex/Sky/commit/0c93cf231f3f9b6d0eb8b1de98b5b397acb8bcf4) share runtime sources. Packaging changed the version and documentation. [Release qualification](https://github.com/teo-nex/Sky/releases/download/v0.1.0-beta.5.0.2/QUALIFICATION.json) covers the archives and a separate live SSH task. [Installation and platform limits](PLATFORMS.md) · [4.x and earlier studies](RESEARCH-ARCHIVE.md)

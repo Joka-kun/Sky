@@ -1,6 +1,6 @@
 # Sky Rust-port optimization roadmap
 
-Status: end of the second optimization wave. Everything below is local-only; nothing is pushed. Authors of all local commits need a scrub before any publication.
+> Historical planning notes from the second optimization wave. The remaining items and measurements describe the Rust port at that point. For Sky v5 Beta see [platform qualification](docs/PLATFORMS.md) and [Skybench results](docs/RESEARCH.md).
 
 ## 1. Where we are (measured, not estimated)
 

@@ -195,6 +195,7 @@ impl Run<'_> {
         docs: &contract::Documents,
         response: &JsonValue,
         exit: WorkerExit,
+        external: Option<&crate::antigravity::Report>,
     ) -> Result<Outcome, String> {
         let Self {
             run,
@@ -252,7 +253,9 @@ impl Run<'_> {
                     failed_checks.observe_live(event);
                 }
             });
-        let usage = run_usage(run, response, attempts);
+        let usage = external
+            .map(crate::antigravity::Report::tokens)
+            .unwrap_or_else(|| run_usage(run, response, attempts));
         let source_changed = if applied {
             JsonValue::Bool(false)
         } else {
@@ -295,6 +298,9 @@ impl Run<'_> {
             ("source_changed_without_apply", source_changed),
             ("usage", usage),
         ]);
+        if let Some(agent) = external {
+            util::set_field(&mut result, "external_agent", agent.json());
+        }
         if let Some((_, text)) = handoff {
             util::set_field(&mut result, "handoff_text", s(text));
         }

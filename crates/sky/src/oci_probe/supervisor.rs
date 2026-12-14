@@ -263,8 +263,8 @@ impl<'root> NativeManagedCommand<'root> {
         }
 
         // Validate all present slots
-        for idx in 0..NATIVE_OBSERVATION_SETTLEMENT_SLOTS {
-            if let Some(cap) = slots[idx].as_ref() {
+        for slot in slots.iter() {
+            if let Some(cap) = slot.as_ref() {
                 if cap.stdout.len() > 65536 || cap.stderr.len() > 65536 {
                     return Err(NATIVE_ATTACH_BOUNDS);
                 }
@@ -293,8 +293,8 @@ impl<'root> NativeManagedCommand<'root> {
         }
 
         // Process each slot
-        for idx in 0..NATIVE_OBSERVATION_SETTLEMENT_SLOTS {
-            let cap = match slots[idx].take() {
+        for (idx, slot) in slots.iter_mut().enumerate() {
+            let cap = match slot.take() {
                 Some(c) => c,
                 None => continue,
             };

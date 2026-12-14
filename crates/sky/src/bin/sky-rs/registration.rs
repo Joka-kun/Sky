@@ -5,6 +5,9 @@ use toml_edit::{DocumentMut, Item, TableLike};
 const MAX_CONFIG_BYTES: usize = 1_048_576;
 use std::path::{Path, PathBuf};
 
+#[path = "codex_wait.rs"]
+mod codex_wait;
+
 pub struct Registration {
     pub command: String,
     pub args: Vec<String>,
@@ -158,11 +161,7 @@ pub fn policy_entry(
             "--policy-sha256".into(),
             policy_sha256.into(),
         ],
-        env_vars: if cfg.chatgpt {
-            Vec::new()
-        } else {
-            vec![cfg.api_key_env]
-        },
+        env_vars: cfg.client_env(),
         startup_timeout_sec: 20,
         tool_timeout_sec: sky::mcp_server::TERMINAL_TOOL_TIMEOUT_SECONDS as i64,
         enabled_tools: None,
@@ -172,14 +171,7 @@ pub fn policy_entry(
 pub fn entry(base: &Path) -> Result<Registration, String> {
     let cfg = config::load(base)?;
     install::verify(base)?;
-    session_entry(
-        base,
-        if cfg.chatgpt {
-            Vec::new()
-        } else {
-            vec![cfg.api_key_env]
-        },
-    )
+    session_entry(base, cfg.client_env())
 }
 
 fn session_entry(base: &Path, env_vars: Vec<String>) -> Result<Registration, String> {
@@ -300,12 +292,14 @@ fn record_profile(
     path: &Path,
     env_vars: &[String],
     created: bool,
+    wait_origin: Option<&str>,
 ) -> Result<(), String> {
     let folder = base.join(RECORD_DIR);
     util::ensure_dir(&folder, 0o700)?;
     let dest = folder.join(record_name(path)?);
     let old = util::read_operator_file(&dest, MAX_CONFIG_BYTES)?;
     let mut created = created;
+    let mut wait_origin = wait_origin.map(str::to_owned);
     if let Some((bytes, _)) = &old {
         let record = util::parse_json(
             std::str::from_utf8(bytes).map_err(|_| "Invalid Codex registration receipt")?,
@@ -317,7 +311,11 @@ fn record_profile(
             .get("created")
             .and_then(JsonValue::as_bool)
             .ok_or("Invalid Codex receipt")?;
-        if record.get("env_vars") == Some(&util::strings(env_vars)) {
+        let previous = util::get_str(&record, "wait_origin");
+        wait_origin = wait_origin.or_else(|| previous.map(str::to_owned));
+        if wait_origin.as_deref() == previous
+            && record.get("env_vars") == Some(&util::strings(env_vars))
+        {
             return Ok(());
         }
     }
@@ -328,6 +326,10 @@ fn record_profile(
         ),
         ("env_vars", util::strings(env_vars)),
         ("created", JsonValue::Bool(created)),
+        (
+            "wait_origin",
+            wait_origin.map(util::s).unwrap_or(JsonValue::Null),
+        ),
     ]);
     let hash = old.as_ref().map(|(bytes, _)| sky::sha256::hex(bytes));
     util::write_operator_file(
@@ -357,16 +359,19 @@ fn configure_profile(
         .as_ref()
         .map(|(bytes, _)| bytes.as_slice())
         .unwrap_or_default();
-    let mut doc = parse(std::str::from_utf8(original).map_err(|_| "Invalid Codex configuration")?)?;
+    let text = std::str::from_utf8(original).map_err(|_| "Invalid Codex configuration")?;
+    let mut doc = parse(text)?;
+    let wait_origin = codex_wait::install(&mut doc);
+    let managed = wait_origin.map(|_| codex_wait::render(&doc, text).into_bytes());
     let wanted_doc = parse(addition)?;
     let wanted = sky_entry(&wanted_doc)?
         .and_then(Item::as_table_like)
         .ok_or("Invalid MCP block")?;
     let update = match sky_entry(&doc)? {
-        Some(current) if matches_entry(current, wanted) => None,
+        Some(current) if matches_entry(current, wanted) => managed,
         Some(_) => return Err("Existing Sky registration differs; merge manually".into()),
         None => {
-            if let Ok(bytes) = append(original, addition) {
+            if let Ok(bytes) = append(managed.as_deref().unwrap_or(original), addition) {
                 Some(bytes)
             } else {
                 // A sealed inline mcp_servers table cannot be extended by
@@ -387,7 +392,7 @@ fn configure_profile(
     };
     // Persist the intended cleanup before publishing anything outside the
     // installation. A retry or uninstall can recover an interrupted write.
-    record_profile(base, &path, env_vars, old.is_none())?;
+    record_profile(base, &path, env_vars, old.is_none(), wait_origin)?;
     if let Some(bytes) = update {
         let expected = old.as_ref().map(|(bytes, _)| sky::sha256::hex(bytes));
         util::write_operator_file(&path, &bytes, expected.as_deref(), MAX_CONFIG_BYTES, 0o600)?;
@@ -422,7 +427,12 @@ pub fn configure(base: &Path, opts: &Opts) -> Result<JsonValue, String> {
     Ok(result)
 }
 
-fn detach_profile(path: &Path, addition: &str, created: bool) -> Result<(), String> {
+fn detach_profile(
+    path: &Path,
+    addition: &str,
+    created: bool,
+    wait_origin: Option<&str>,
+) -> Result<(), String> {
     let Some((bytes, _)) = util::read_operator_file(path, MAX_CONFIG_BYTES)? else {
         return Ok(());
     };
@@ -432,10 +442,10 @@ fn detach_profile(path: &Path, addition: &str, created: bool) -> Result<(), Stri
     let wanted = sky_entry(&wanted_doc)?
         .and_then(Item::as_table_like)
         .ok_or("Invalid Codex receipt")?;
-    let Some(current) = sky_entry(&doc)? else {
-        return Ok(());
-    };
-    if !matches_entry(current, wanted) {
+    let current = sky_entry(&doc)?;
+    if let Some(current) = current
+        && !matches_entry(current, wanted)
+    {
         // A replacement belonging to a different installation is the operator's.
         if current.get("command").and_then(Item::as_str)
             != wanted.get("command").and_then(Item::as_str)
@@ -447,7 +457,13 @@ fn detach_profile(path: &Path, addition: &str, created: bool) -> Result<(), Stri
             path.display()
         ));
     }
-    let updated = if let Some(before) = text.strip_suffix(&format!("\n\n{addition}")) {
+    let updated = if current.is_none() {
+        // The MCP block can be removed separately from the profile setting.
+        if wait_origin.is_none() {
+            return Ok(());
+        }
+        text.to_owned()
+    } else if let Some(before) = text.strip_suffix(&format!("\n\n{addition}")) {
         // The common case restores the original file bytes, including CRLF.
         before.to_string()
     } else {
@@ -456,6 +472,14 @@ fn detach_profile(path: &Path, addition: &str, created: bool) -> Result<(), Stri
             .ok_or("Invalid Codex receipt")?
             .remove("sky");
         doc.to_string()
+    };
+    let mut remaining = parse(&updated)?;
+    let updated = if codex_wait::uninstall(&mut remaining, wait_origin) {
+        codex_wait::render(&remaining, &updated)
+    } else if updated == text {
+        return Ok(());
+    } else {
+        updated
     };
     if sky_entry(&parse(&updated)?)?.is_some() {
         return Err("Cannot safely remove Sky registration".into());
@@ -499,7 +523,12 @@ pub fn detach(base: &Path) -> Result<(), String> {
                 .get("created")
                 .and_then(JsonValue::as_bool)
                 .ok_or("Invalid Codex receipt")?;
-            detach_profile(&path, &addition, created)?;
+            detach_profile(
+                &path,
+                &addition,
+                created,
+                util::get_str(&record, "wait_origin"),
+            )?;
         }
     } else if base.join("config.json").is_file() {
         // Older versions wrote no receipt. Recognize their exact session
@@ -519,7 +548,7 @@ pub fn detach(base: &Path) -> Result<(), String> {
                 .and_then(Item::as_str);
             let exe = base.join(install::executable());
             if saved_command.is_some() && saved_command == exe.to_str() {
-                detach_profile(&path, &block(&entry(base)?)?, false)?;
+                detach_profile(&path, &block(&entry(base)?)?, false, None)?;
             }
         }
     }

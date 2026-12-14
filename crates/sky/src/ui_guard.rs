@@ -413,8 +413,8 @@ impl OperatorGrant {
                 _ => unreachable!(),
             };
             validate_destination(kind, d)?;
-            for j in 0..i {
-                let prev = match &dests_arr[j] {
+            for previous in &dests_arr[..i] {
+                let prev = match previous {
                     JsonValue::String(s) => s.as_str(),
                     _ => unreachable!(),
                 };
@@ -432,8 +432,8 @@ impl OperatorGrant {
             if a != "click" && a != "set_value" {
                 return Err(INVALID_ARGUMENTS);
             }
-            for j in 0..i {
-                let prev = match &acts_arr[j] {
+            for previous in &acts_arr[..i] {
+                let prev = match previous {
                     JsonValue::String(s) => s.as_str(),
                     _ => unreachable!(),
                 };
@@ -500,6 +500,10 @@ pub trait Adapter {
         result
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Preserve the public UI adapter and guard signatures for existing callers"
+    )]
     fn act_until(
         &mut self,
         kind: UiKind,
@@ -796,6 +800,10 @@ impl Guard {
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Preserve the public UI adapter and guard signatures for existing callers"
+    )]
     pub fn execute_until(
         &mut self,
         permit: u64,

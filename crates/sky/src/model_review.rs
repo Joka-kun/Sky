@@ -273,23 +273,24 @@ pub fn validate(
         _ => return Err(INVALID_REVIEW),
     }
 
-    let mut out = Vec::with_capacity(4);
-    out.push((
-        "verdict".to_string(),
-        crate::json::JsonValue::String(verdict.to_string()),
-    ));
-    out.push((
-        "summary".to_string(),
-        crate::json::JsonValue::String(summary.to_string()),
-    ));
-    out.push((
-        "issue_count".to_string(),
-        crate::json::JsonValue::Number(issues.len().to_string()),
-    ));
-    out.push((
-        "advisory_only".to_string(),
-        crate::json::JsonValue::Bool(true),
-    ));
+    let out = vec![
+        (
+            "verdict".to_string(),
+            crate::json::JsonValue::String(verdict.to_string()),
+        ),
+        (
+            "summary".to_string(),
+            crate::json::JsonValue::String(summary.to_string()),
+        ),
+        (
+            "issue_count".to_string(),
+            crate::json::JsonValue::Number(issues.len().to_string()),
+        ),
+        (
+            "advisory_only".to_string(),
+            crate::json::JsonValue::Bool(true),
+        ),
+    ];
 
     Ok(crate::json::JsonValue::Object(out))
 }

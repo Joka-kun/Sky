@@ -7,6 +7,27 @@ use super::*;
 const SELECTIVE_INPUT_GUIDANCE: &str = "\nThe task contract inputs list readable permissions, not a required reading list. Follow the supplied task specification and choose the relevant source files, tests and referenced specifications. Batch only reads whose relevance is already established. A path being listed as readable is not by itself a reason to read it.";
 const MAX_INLINE_INPUT_BYTES: usize = 16_384;
 
+// Keep the caller's original message, including its position and whitespace.
+// Only reference it when a single user requirement and the entire goal prefix
+// match it literally. The sealed draft and the caller history are immutable.
+const USER_TASK: &str = "See the following user message.";
+
+fn scoped_goal(draft: &crate::sealed::Draft, history: &[JsonValue]) -> Option<String> {
+    let ([requirement], [first, ..]) = (draft.requirements.as_slice(), history) else {
+        return None;
+    };
+    if requirement.source != "user"
+        || requirement.text.len() <= USER_TASK.len()
+        || !first.as_object().is_some_and(|fields| fields.len() == 2)
+        || first.get("role").and_then(JsonValue::as_str) != Some("user")
+        || first.get("content").and_then(JsonValue::as_str) != Some(&requirement.text)
+    {
+        return None;
+    }
+    let suffix = draft.goal.strip_prefix(&requirement.text)?;
+    (suffix.is_empty() || suffix.starts_with('\n')).then(|| format!("{USER_TASK}{suffix}"))
+}
+
 pub(super) fn compile_briefing_messages(
     draft: &crate::sealed::Draft,
     original_messages: &JsonValue,
@@ -120,6 +141,7 @@ pub(super) fn compile_briefing_messages(
         system_instructions.push('\n');
         system_instructions.push_str(crate::model_economy::INPUT_CATALOG_GUIDANCE);
     }
+    system_instructions.push_str("\nBefore submitting, check each requirement against your actual edits. Verify edge cases, units and calculations independently. Where evidence is requested, cite only what directly supports each claim. Passing checks alone may be insufficient.");
     let system_msg = JsonValue::Object(vec![
         ("role".to_string(), JsonValue::String("system".to_string())),
         (
@@ -128,12 +150,24 @@ pub(super) fn compile_briefing_messages(
         ),
     ]);
 
+    let history = original_messages
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let goal = scoped_goal(draft, history);
     let reqs_json: Vec<JsonValue> = draft
         .requirements
         .iter()
         .map(|r| {
             JsonValue::Object(vec![
-                ("text".to_string(), JsonValue::String(r.text.clone())),
+                (
+                    "text".to_string(),
+                    JsonValue::String(if goal.is_some() {
+                        USER_TASK.into()
+                    } else {
+                        r.text.clone()
+                    }),
+                ),
                 ("source".to_string(), JsonValue::String(r.source.clone())),
                 (
                     "checks".to_string(),
@@ -144,7 +178,10 @@ pub(super) fn compile_briefing_messages(
         .collect();
 
     let task_data = JsonValue::Object(vec![
-        ("goal".to_string(), JsonValue::String(draft.goal.clone())),
+        (
+            "goal".to_string(),
+            JsonValue::String(goal.unwrap_or_else(|| draft.goal.clone())),
+        ),
         (
             "context_summary".to_string(),
             JsonValue::String(draft.context.summary.clone()),
@@ -192,15 +229,10 @@ pub(super) fn compile_briefing_messages(
         ("content".to_string(), JsonValue::String(user_task_content)),
     ]);
 
-    let orig_list = match original_messages {
-        JsonValue::Array(arr) => arr.as_slice(),
-        _ => &[],
-    };
-
-    let mut out = Vec::with_capacity(2 + orig_list.len());
+    let mut out = Vec::with_capacity(2 + history.len());
     out.push(system_msg);
     out.push(task_msg);
-    out.extend_from_slice(orig_list);
+    out.extend_from_slice(history);
 
     JsonValue::Array(out)
 }

@@ -146,10 +146,13 @@ fn turn(root: &Path, n: u64, raw: &[u8], input: &mut impl BufRead) -> Reply {
 
 impl Relay {
     pub fn new(root: PathBuf) -> Result<Self, String> {
+        Self::with_reader(root, io::stdin())
+    }
+    pub fn with_reader(root: PathBuf, reader: impl Read + Send + 'static) -> Result<Self, String> {
         util::ensure_dir(&root, 0o700)?;
         let (tx, rx) = mpsc::sync_channel::<Turn>(1);
         std::thread::spawn(move || {
-            let mut input = io::stdin().lock();
+            let mut input = io::BufReader::new(reader);
             for (index, (data, reply)) in rx.into_iter().enumerate().take(32) {
                 let n = index as u64 + 1;
                 let outcome = turn(&root, n, &data, &mut input);

@@ -407,9 +407,11 @@ pub(crate) fn native_command_receipt_from_capture(
         home,
         context,
         argv,
-        Some(stored),
-        Some(connected),
-        Some(host),
+        super::stage::VmSnapshots {
+            stored: Some(stored),
+            connected: Some(connected),
+            host: Some(host),
+        },
     )?;
     cr.fresh_host
         .verify_current()
@@ -426,9 +428,11 @@ pub(crate) fn native_command_receipt_from_capture(
     cl_host.verify_current().map_err(|_| STALE_NATIVE_ATTACH)?;
 
     native_creation_attempt_verify(
-        capture.journal,
-        stg.source,
-        home,
+        super::creation::CreationRoots {
+            journal: capture.journal,
+            source: stg.source,
+            home,
+        },
         context,
         argv,
         boot_bs,
@@ -603,14 +607,18 @@ pub(crate) fn native_command_receipt_from_capture(
         home,
         context,
         argv,
-        Some(stored),
-        Some(connected),
-        Some(host),
+        super::stage::VmSnapshots {
+            stored: Some(stored),
+            connected: Some(connected),
+            host: Some(host),
+        },
     )?;
     native_creation_attempt_verify(
-        capture.journal,
-        stg.source,
-        home,
+        super::creation::CreationRoots {
+            journal: capture.journal,
+            source: stg.source,
+            home,
+        },
         context,
         argv,
         boot_bs,
@@ -627,14 +635,18 @@ pub(crate) fn native_command_receipt_from_capture(
         home,
         context,
         argv,
-        Some(stored),
-        Some(connected),
-        Some(host),
+        super::stage::VmSnapshots {
+            stored: Some(stored),
+            connected: Some(connected),
+            host: Some(host),
+        },
     )?;
     native_creation_attempt_verify(
-        capture.journal,
-        stg.source,
-        home,
+        super::creation::CreationRoots {
+            journal: capture.journal,
+            source: stg.source,
+            home,
+        },
         context,
         argv,
         boot_bs,

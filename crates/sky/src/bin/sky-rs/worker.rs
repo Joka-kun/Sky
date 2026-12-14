@@ -151,7 +151,18 @@ pub fn run(opts: &Opts) -> i32 {
         Err(error) => return print_output(startup_outcome(error), 0, false, 2),
     };
     let state = run.join("state");
-    match sky::model_cli_runtime::run(&project, &contract, &policy, inputs, &state) {
+    let output = if let Some(digest) = opts.one("import-sha256") {
+        let patch = match sky::native_fs::Root::open(&run)
+            .and_then(|r| r.read("AGENT-PATCH.json", 4 << 20))
+        {
+            Ok(Some(patch)) if patch.sha256 == digest => patch,
+            _ => return print_output(startup_outcome("AGY_PATCH_CHANGED"), 0, false, 2),
+        };
+        sky::model_cli_runtime::verify_import(&project, &contract, &policy, &state, &patch.bytes)
+    } else {
+        sky::model_cli_runtime::run(&project, &contract, &policy, inputs, &state)
+    };
+    match output {
         Ok(result) => {
             let code = if result.outcome.error.is_some() { 1 } else { 0 };
             print_output(result.outcome, result.tools_used, result.terminal, code)

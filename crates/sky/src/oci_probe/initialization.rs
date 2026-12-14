@@ -182,7 +182,7 @@ pub(crate) fn native_initialization_collect(
 
     let reserve_table: [u64; 5] = [42250, 34000, 25750, 17500, 9250];
 
-    for idx in 0..5 {
+    for (idx, reserve) in reserve_table.into_iter().enumerate() {
         if idx == 0 {
             if let Some(host) = result.fresh_host.as_ref() {
                 if let Err(e) = host.verify_current() {
@@ -202,7 +202,7 @@ pub(crate) fn native_initialization_collect(
             }
         }
 
-        if let Err(e) = check_budget(reserve_table[idx]) {
+        if let Err(e) = check_budget(reserve) {
             fail!(e);
         }
 

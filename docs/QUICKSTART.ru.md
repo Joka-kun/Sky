@@ -1,36 +1,38 @@
-# Как подключить Sky 4.9.2 к своему агенту
+# Как подключить Sky v5 Beta к своему агенту
+
+Для проектов на Linux-сервере есть отдельная [инструкция по Sky v5 Beta и SSH](SKY-5-REMOTE.ru.md).
 
 Sky устанавливается один раз. Вы открываете привычную папку проекта в агенте и поручаете Sky конкретную задачу. Воркер готовит изменения в отдельной копии и возвращает результат проверок. Перенос изменений в проект подтверждаете вы.
 
-Sky распространяется через GitHub Releases. В сравнении 4.8.9 на 19 задачах Linux родитель и воркер вместе использовали на 30,9% меньше токенов, чем чистый Codex. При пересчёте по тарифам API экономия составила 55,6–55,8%. Результат конкретной задачи зависит от объёма контекста, модели и числа попыток. [Методика и результаты](RESEARCH.md)
+В [исследовании Sky v5](RESEARCH.ru.md) мы сравнили две серии через SSH с 4.9.2 и двумя профилями Codex. Если хотите оценить расходы на своём проекте, сложите стоимость запросов родителя и воркера, включая повторы. [Как читать счётчики](RUN-DIAGNOSTICS.ru.md)
 
 ## 1. Скачать и установить
 
-Скачайте архив для своей системы и файл `SHA256SUMS` со страницы публичного релиза. Скачать их можно без аккаунта GitHub. Сохраните оба в пустой папке и откройте в ней терминал. В архиве находится готовый клиент. Для установки понадобится новая папка в домашнем каталоге, для запуска задач — не менее 5 ГиБ свободного места на диске установки. [Скачать Sky 4.9.2](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.4.9.2)
+Скачайте архив для своей системы и файл `SHA256SUMS` со страницы публичного релиза. Скачать их можно без аккаунта GitHub. Сохраните оба в пустой папке и откройте в ней терминал. В архиве находится готовый клиент. Для установки понадобится новая папка в домашнем каталоге, для запуска задач — не менее 5 ГиБ свободного места на диске установки. [Скачать Sky v5 Beta](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.5.0.3)
 
 Выберите блок для своей ОС. Он сверяет архив с опубликованной контрольной суммой, распаковывает его и проверяет установленный бинарник. Команды следующих разделов выполняйте в том же терминале.
 
 ### macOS на Apple Silicon
 
 ```sh
-ARCHIVE=sky-native-0.1.0-beta.4.9.2-macos-arm64.tar.gz
-SKY="$HOME/.sky-native-4.9.2/bin/sky-rs"
+ARCHIVE=sky-native-0.1.0-beta.5.0.3-macos-arm64.tar.gz
+SKY="$HOME/.sky-native-5.0.3/bin/sky-rs"
 awk -v f="$ARCHIVE" '$2 == f {print}' SHA256SUMS | shasum -a 256 -c - &&
   mkdir -p sky-package && tar -xzf "$ARCHIVE" -C sky-package &&
-  ./sky-package/sky-rs install --prefix "$HOME/.sky-native-4.9.2" &&
+  ./sky-package/sky-rs install --prefix "$HOME/.sky-native-5.0.3" &&
   "$SKY" verify
 ```
 
 ### Windows x64, PowerShell
 
 ```powershell
-$archive = 'sky-native-0.1.0-beta.4.9.2-windows-x86_64.tar.gz'
+$archive = 'sky-native-0.1.0-beta.5.0.3-windows-x86_64.tar.gz'
 $sum = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
 if ((Get-Content .\SHA256SUMS) -cnotcontains "$sum  $archive") { throw 'SHA-256 архива не совпал' }
 New-Item -ItemType Directory -Force .\sky-package -ErrorAction Stop | Out-Null
 tar -xzf $archive -C .\sky-package
 if ($LASTEXITCODE -ne 0) { throw 'Не удалось распаковать архив' }
-$prefix = Join-Path $env:USERPROFILE '.sky-native-4.9.2'
+$prefix = Join-Path $env:USERPROFILE '.sky-native-5.0.3'
 $sky = Join-Path $prefix 'bin\sky-rs.exe'
 .\sky-package\sky-rs.exe install --prefix $prefix
 if ($LASTEXITCODE -eq 0) { & $sky verify }
@@ -39,11 +41,11 @@ if ($LASTEXITCODE -eq 0) { & $sky verify }
 ### Linux x64
 
 ```sh
-ARCHIVE=sky-native-0.1.0-beta.4.9.2-linux-x86_64.tar.gz
-SKY="$HOME/.sky-native-4.9.2/bin/sky-rs"
+ARCHIVE=sky-native-0.1.0-beta.5.0.3-linux-x86_64.tar.gz
+SKY="$HOME/.sky-native-5.0.3/bin/sky-rs"
 awk -v f="$ARCHIVE" '$2 == f {print}' SHA256SUMS | sha256sum -c - &&
   mkdir -p sky-package && tar -xzf "$ARCHIVE" -C sky-package &&
-  ./sky-package/sky-rs install --prefix "$HOME/.sky-native-4.9.2" &&
+  ./sky-package/sky-rs install --prefix "$HOME/.sky-native-5.0.3" &&
   "$SKY" verify
 ```
 
@@ -152,7 +154,7 @@ python3 sky-package/prepare-review-input.py --project "$project" src/parser.py <
 
 > Используй Sky в текущем проекте. Исправь обработку пустого фильтра в `search.py`. Можно менять только `search.py`. Передай `test_search.py` как файл проверки. Запусти `python3 -B -m unittest test_search`. Покажи результат и предложенные изменения перед переносом в проект.
 
-На Windows просмотрите и перенесите изменения из проверенного кандидата вручную. У 4.8.9 есть известное ограничение Windows для длинных имён файлов и проектов с большим числом вложенных каталогов. [Платформы и ограничения](PLATFORMS.md)
+На Windows просмотрите и перенесите изменения из проверенного кандидата вручную. [Платформы и ограничения](PLATFORMS.md)
 
 ## Как получить результат и избежать повторного запуска
 

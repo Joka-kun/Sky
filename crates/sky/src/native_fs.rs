@@ -22,6 +22,9 @@ use std::path::{Path, PathBuf};
 use crate::contract::validate_path_syntax;
 use crate::sha256;
 
+/// Device, inode, mode, size and the modification and change time pairs.
+pub type FileMetadata = (u64, u64, u32, u64, i64, i64, i64, i64);
+
 // macOS-specific open flags verified by controller
 #[cfg(target_os = "macos")]
 const O_RDONLY: c_int = 0x0000;
@@ -64,27 +67,18 @@ pub struct FileSnapshot {
 impl FileSnapshot {
     pub(crate) fn matches_settled_metadata(
         &self,
-        (dev, ino, mode, size, mt, mtn, ct, ctn): (u64, u64, u32, u64, i64, i64, i64, i64),
+        (dev, ino, mode, size, mt, mtn, ct, ctn): FileMetadata,
     ) -> bool {
         dev == self.dev
             && ino == self.inode
             && mode == self.mode
             && size == self.bytes.len() as u64
-            && crate::revision::hash_cache_probe_parts(
-                dev,
-                ino,
-                size,
-                mt,
-                mtn,
-                ct,
-                ctn,
-                &self.sha256,
-            )
+            && crate::revision::hash_cache_probe((dev, ino, size, mt, mtn, ct, ctn), &self.sha256)
     }
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn metadata_parts(meta: &std::fs::Metadata) -> (u64, u64, u32, u64, i64, i64, i64, i64) {
+fn metadata_parts(meta: &std::fs::Metadata) -> FileMetadata {
     (
         meta.dev(),
         meta.ino(),
@@ -251,10 +245,7 @@ impl Root {
     /// descriptor proves the inspected inode is the opened object; the
     /// reopen/stability gates in `read` exist only to bind content hashes to
     /// metadata, which is meaningless when no content is consumed.
-    pub fn read_metadata(
-        &self,
-        relative: &str,
-    ) -> Result<Option<(u64, u64, u32, u64, i64, i64, i64, i64)>, String> {
+    pub fn read_metadata(&self, relative: &str) -> Result<Option<FileMetadata>, String> {
         validate_path_syntax(relative, false)?;
         self.verify_visible_root()?;
         let res = self

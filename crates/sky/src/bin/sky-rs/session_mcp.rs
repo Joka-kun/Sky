@@ -27,7 +27,7 @@ const GUIDE: &str = concat!(
 use sky::mcp_server::rpc::{Frame, MAX_MESSAGE_BYTES as MAX_RPC};
 use sky::mcp_server::rpc::{error_response, parse_frame, read_frame, result_response};
 
-fn read(reader: &mut impl BufRead, max: usize) -> Result<Option<JsonValue>, String> {
+pub(super) fn read(reader: &mut impl BufRead, max: usize) -> Result<Option<JsonValue>, String> {
     let mut buf = Vec::new();
     reader
         .take(max as u64 + 1)
@@ -45,14 +45,14 @@ fn read(reader: &mut impl BufRead, max: usize) -> Result<Option<JsonValue>, Stri
         .map_err(|_| "Invalid MCP JSON".into())
 }
 
-fn write_response(response: &JsonValue) -> Result<(), ()> {
+pub(super) fn write_response(response: &JsonValue) -> Result<(), ()> {
     let mut out = io::stdout().lock();
     writeln!(out, "{}", json::stringify(response))
         .and_then(|_| out.flush())
         .map_err(|_| ())
 }
 
-struct Connection {
+pub(super) struct Connection {
     child: Child,
     stdin: Option<ChildStdin>,
     reader: BufReader<ChildStdout>,
@@ -60,7 +60,18 @@ struct Connection {
 }
 impl Connection {
     fn start(reg: &sky::json::JsonValue) -> Result<Self, String> {
-        let mut child = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+        Self::start_with(reg, None)
+    }
+    pub(super) fn start_with(
+        reg: &JsonValue,
+        relay: Option<&super::provider::Bridge>,
+    ) -> Result<Self, String> {
+        let mut cmd = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+        if let Some(bridge) = relay {
+            cmd.env("SKY_CONTROLLER_PORT", bridge.port.to_string())
+                .env("SKY_CONTROLLER_TOKEN", &bridge.token);
+        }
+        let mut child = cmd
             .args([
                 "serve",
                 "--standalone",
@@ -108,7 +119,7 @@ impl Connection {
             .cloned()
             .ok_or_else(|| "Invalid worker response".to_string())
     }
-    fn tool(&mut self, name: &str, args: JsonValue) -> Result<JsonValue, String> {
+    pub(super) fn tool(&mut self, name: &str, args: JsonValue) -> Result<JsonValue, String> {
         let msg = self.rpc(
             "tools/call",
             util::obj(vec![("name", util::s(name)), ("arguments", args)]),
@@ -146,6 +157,7 @@ impl Drop for Connection {
 /// Authority supplied on the operator's MCP server command line.
 struct SessionGrants {
     models: Vec<String>,
+    agy_default: Option<String>,
     context_ceiling: u64,
 }
 
@@ -154,16 +166,45 @@ impl SessionGrants {
         let mut models = opts.all("allow-model");
         models.sort_unstable();
         models.dedup();
+        let mut agy_default = None;
         if !models.is_empty() {
             let config = super::config::load(base)?;
             for model in &models {
                 config.with_model(model)?;
             }
+            if config.provider_name == "antigravity" {
+                agy_default = Some(config.model);
+            }
         }
         Ok(Self {
             models,
+            agy_default,
             context_ceiling: super::runner::parse_max_context_bytes(opts)?,
         })
+    }
+
+    // Resolve before request identity lookup. The existing grant check still
+    // requires the exact resulting ID, including its effort suffix.
+    fn resolve_effort(&self, args: &JsonValue) -> Result<Option<JsonValue>, String> {
+        let Some(level) = args.get("reasoning_effort") else {
+            return Ok(None);
+        };
+        let default = self
+            .agy_default
+            .as_deref()
+            .ok_or("Effort overrides require an operator-approved Antigravity variant")?;
+        let model = match args.get("model") {
+            Some(value) => value.as_str().ok_or("Invalid model override")?,
+            None => default,
+        };
+        let id =
+            super::antigravity::variant(model, level.as_str().ok_or("Invalid reasoning_effort")?)?;
+        let mut resolved = args.clone();
+        if let JsonValue::Object(fields) = &mut resolved {
+            fields.retain(|(k, _)| k != "reasoning_effort");
+        }
+        util::set_field(&mut resolved, "model", util::s(id));
+        Ok(Some(resolved))
     }
 
     fn default_context(&self) -> u64 {
@@ -316,6 +357,35 @@ fn tools(base: &Path, grants: &SessionGrants, client: sky::mcp_server::ClientGui
                                 ),
                             ]),
                         );
+                    }
+                    if grants.agy_default.is_some() {
+                        let levels: Vec<_> = super::antigravity::EFFORTS
+                            .iter()
+                            .copied()
+                            .filter(|level| {
+                                grants
+                                    .models
+                                    .iter()
+                                    .any(|id| super::antigravity::effort(id) == Some(*level))
+                            })
+                            .map(String::from)
+                            .collect();
+                        if !levels.is_empty() {
+                            util::set_field(
+                                &mut properties,
+                                "reasoning_effort",
+                                util::obj(vec![
+                                    ("type", util::s("string")),
+                                    ("enum", util::strings(&levels)),
+                                    (
+                                        "description",
+                                        util::s(
+                                            "Change the effort of the selected or default Antigravity model. The exact resulting variant must be operator-approved.",
+                                        ),
+                                    ),
+                                ]),
+                            );
+                        }
                     }
                     properties
                 }),
@@ -546,7 +616,7 @@ impl Job {
 fn send(id: &JsonValue, result: JsonValue) {
     let _ = write_response(&result_response(id.clone(), result));
 }
-fn content(result: Result<JsonValue, String>, compact_receipt: bool) -> JsonValue {
+pub(super) fn content(result: Result<JsonValue, String>, compact_receipt: bool) -> JsonValue {
     let text = match result {
         Ok(v) => {
             use sky::mcp_server::ReplyView;
@@ -585,7 +655,7 @@ fn capacity_error(active: bool, new_key: bool, jobs: usize) -> Option<String> {
     }
 }
 
-fn terminal(result: &JsonValue) -> bool {
+pub(super) fn terminal(result: &JsonValue) -> bool {
     matches!(
         result.get("state").and_then(JsonValue::as_str),
         Some("SUCCEEDED" | "FAILED" | "CANCELLED" | "INTERRUPTED")
@@ -757,6 +827,12 @@ pub fn serve(base: &Path, opts: &Opts) -> Result<i32, String> {
                         .and_then(JsonValue::as_str)
                         .ok_or("Missing tool name")?;
                     let args = params.get("arguments").unwrap_or(&null);
+                    let resolved = if name == "sky_delegate" {
+                        grants.resolve_effort(args)?
+                    } else {
+                        None
+                    };
+                    let args = resolved.as_ref().unwrap_or(args);
                     let ident = args
                         .get("request_id")
                         .and_then(JsonValue::as_str)

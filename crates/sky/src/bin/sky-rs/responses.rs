@@ -13,6 +13,12 @@ const NAMESPACE: &str = "sky";
 const MAX_CONNECT_RETRIES: usize = 2;
 const MIN_RETRY_HEADROOM: Duration = Duration::from_secs(5);
 
+struct Endpoint<'a> {
+    transport: super::net::Transport,
+    url: &'a super::net::Url,
+    key: &'a str,
+}
+
 struct RequestPrefix {
     model: Option<[u8; 32]>,
     items: Vec<([u8; 32], usize)>,
@@ -643,7 +649,17 @@ impl Conversation {
         self.bind_turn(request);
         let (ordinal, comparable) = self.record_prefix(request, trace);
         let mut usage = sky::usage::Counts::default();
-        let reply = self.exchange_once(transport, url, key, data, history, deadline, &mut usage);
+        let reply = self.exchange_once(
+            Endpoint {
+                transport,
+                url,
+                key,
+            },
+            data,
+            history,
+            deadline,
+            &mut usage,
+        );
         if matches!(reply, Ok((200, _))) {
             self.observe_cache(comparable, &usage);
         } else {
@@ -683,9 +699,11 @@ impl Conversation {
 
     fn exchange_once(
         &mut self,
-        transport: super::net::Transport,
-        url: &super::net::Url,
-        key: &str,
+        Endpoint {
+            transport,
+            url,
+            key,
+        }: Endpoint<'_>,
         data: &[u8],
         history: Context,
         deadline: Instant,

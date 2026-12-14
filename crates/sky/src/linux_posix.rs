@@ -35,13 +35,6 @@ unsafe extern "C" {
     pub(crate) fn openat(fd: c_int, path: *const c_char, flags: c_int, ...) -> c_int;
     pub(crate) fn unlinkat(fd: c_int, path: *const c_char, flags: c_int) -> c_int;
     pub(crate) fn fchmod(fd: c_int, mode: u32) -> c_int;
-    fn renameat2(
-        fromfd: c_int,
-        from: *const c_char,
-        tofd: c_int,
-        to: *const c_char,
-        flags: u32,
-    ) -> c_int;
     fn __errno_location() -> *mut c_int;
 }
 
@@ -116,9 +109,11 @@ pub(crate) unsafe fn renameatx_np(
     to: *const c_char,
     flags: c_int,
 ) -> c_int {
+    use rustix::fs::{RenameFlags, renameat_with};
+    use std::os::fd::BorrowedFd;
     let linux_flags = match flags {
-        RENAME_EXCL4 => 1,
-        RENAME_SWAP2 => 2,
+        RENAME_EXCL4 => RenameFlags::NOREPLACE,
+        RENAME_SWAP2 => RenameFlags::EXCHANGE,
         _ => {
             unsafe {
                 *__errno_location() = 22;
@@ -126,5 +121,22 @@ pub(crate) unsafe fn renameatx_np(
             return -1;
         }
     };
-    unsafe { renameat2(fromfd, from, tofd, to, linux_flags) }
+    // musl need not export renameat2. Keep the same atomic syscall via rustix.
+    // Callers hold both directory Files and both CStrings through the call.
+    let result = unsafe {
+        renameat_with(
+            BorrowedFd::borrow_raw(fromfd),
+            CStr::from_ptr(from),
+            BorrowedFd::borrow_raw(tofd),
+            CStr::from_ptr(to),
+            linux_flags,
+        )
+    };
+    match result {
+        Ok(()) => 0,
+        Err(error) => {
+            unsafe { *__errno_location() = error.raw_os_error() };
+            -1
+        }
+    }
 }

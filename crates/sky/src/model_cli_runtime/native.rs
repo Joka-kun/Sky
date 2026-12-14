@@ -4,7 +4,7 @@
 
 use super::{
     AtomicBool, CANCELLED, Client, INVALID_INPUT, Instant, NATIVE_JOURNAL_FAILED,
-    NATIVE_SESSION_QUARANTINED, NativeRuntimeOwner, Ordering, Outcome, Path, Prepared, Root, Tools,
+    NATIVE_SESSION_QUARANTINED, NativeRuntimeOwner, Ordering, Outcome, Prepared, Root, Tools,
     model_loop, private_state, spawn_cancel_observer, ui_runtime_install_adapters,
     ui_runtime_load_and_attach,
 };
@@ -266,13 +266,14 @@ fn run_native_inner(
 pub(crate) fn run_protected_check_native(
     prepared: &Prepared,
     context: &crate::oci_roles::Context<'_>,
-    shared_path: &Path,
-    journal_path: &Path,
-    home: &Path,
-    capacity: usize,
-    seccomp_digest: &str,
+    profile: &crate::worker_tools::NativeProfile,
     cancel: &AtomicBool,
 ) -> Result<crate::checks::CheckReceipt, String> {
+    let shared_path = profile.host_stage();
+    let journal_path = profile.journal();
+    let home = profile.home();
+    let capacity = profile.capacity();
+    let seccomp_digest = profile.seccomp_digest();
     if !prepared.is_ready() {
         return Err("workspace is not ready".to_string());
     }

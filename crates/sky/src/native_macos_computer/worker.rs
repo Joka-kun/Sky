@@ -263,10 +263,7 @@ impl WorkerState {
                     return Err(UiEngineCode::BackendUnavailable);
                 }
                 validate_element(ctx, w, self.pid)?;
-                let t = match get_string_attr(ctx, w, &attrs.title)? {
-                    Some(s) => s,
-                    None => String::new(),
-                };
+                let t = get_string_attr(ctx, w, &attrs.title)?.unwrap_or_default();
                 if t == self.window_title {
                     count += 1;
                     if count == 1 {
@@ -297,10 +294,7 @@ impl WorkerState {
                     return Err(UiEngineCode::BackendUnavailable);
                 }
                 validate_element(ctx, w, self.pid)?;
-                let t = match get_string_attr(ctx, w, &attrs.title)? {
-                    Some(s) => s,
-                    None => String::new(),
-                };
+                let t = get_string_attr(ctx, w, &attrs.title)?.unwrap_or_default();
                 if t == self.window_title {
                     title_count += 1;
                     if w.equal(pinned) {

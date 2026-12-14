@@ -1,0 +1,234 @@
+{
+  "date": "2026-12-14",
+  "release": "0.1.0-beta.5.0.2",
+  "release_commit": "0c93cf231f3f9b6d0eb8b1de98b5b397acb8bcf4",
+  "benchmark_commit": "ebac4cb99e775cd3b0e8107d2581bfc68548626c",
+  "tasks": 19,
+  "graded_per_series": 49,
+  "models": {
+    "parent": "Astra 6.3 high",
+    "worker": "Luna 6 high"
+  },
+  "usd_per_million": {
+    "parent": {
+      "fresh": 8,
+      "cached": 0.4,
+      "output": 40,
+      "cache_write_30m": 10
+    },
+    "worker": {
+      "fresh": 0.1,
+      "cached": 0.01,
+      "output": 0.5,
+      "cache_write_30m": 0.125
+    }
+  },
+  "series": {
+    "v5_first": {
+      "attempts": 50,
+      "accepted": 47,
+      "calls": 313,
+      "missing": 1,
+      "usd": 1.74837722,
+      "no_cache": 11.2457673,
+      "median_seconds": 42.4546909332,
+      "roles": {
+        "parent": {
+          "calls": 152,
+          "input": 1327502,
+          "cached": 1244800,
+          "unknown_read": 0,
+          "written": 0,
+          "unspecified_write": 0,
+          "output": 13565,
+          "usd": 1.702136
+        },
+        "worker": {
+          "calls": 161,
+          "input": 619013,
+          "cached": 410112,
+          "unknown_read": 3650,
+          "written": 0,
+          "unspecified_write": 160,
+          "output": 42500,
+          "usd": 0.04624122
+        }
+      }
+    },
+    "v5_repeat": {
+      "attempts": 49,
+      "accepted": 44,
+      "calls": 304,
+      "missing": 0,
+      "usd": 1.48362506,
+      "no_cache": 10.8579137,
+      "median_seconds": 41.7044398785,
+      "roles": {
+        "parent": {
+          "calls": 147,
+          "input": 1282757,
+          "cached": 1228416,
+          "unknown_read": 0,
+          "written": 0,
+          "unspecified_write": 0,
+          "output": 12952,
+          "usd": 1.4441744
+        },
+        "worker": {
+          "calls": 157,
+          "input": 593182,
+          "cached": 425856,
+          "unknown_read": 0,
+          "written": 0,
+          "unspecified_write": 157,
+          "output": 36919,
+          "usd": 0.03945066
+        }
+      }
+    },
+    "v4_9_2": {
+      "attempts": 49,
+      "accepted": 47,
+      "calls": 306,
+      "missing": 0,
+      "usd": 1.78700586,
+      "no_cache": 10.8313361,
+      "median_seconds": 40.7754919529,
+      "roles": {
+        "parent": {
+          "calls": 147,
+          "input": 1267727,
+          "cached": 1185152,
+          "unknown_read": 0,
+          "written": 0,
+          "unspecified_write": 0,
+          "output": 14995,
+          "usd": 1.7344608
+        },
+        "worker": {
+          "calls": 159,
+          "input": 700381,
+          "cached": 413056,
+          "unknown_read": 4533,
+          "written": 0,
+          "unspecified_write": 159,
+          "output": 39364,
+          "usd": 0.05254506
+        }
+      }
+    },
+    "codex_clean": {
+      "attempts": 49,
+      "accepted": 49,
+      "calls": 222,
+      "missing": 0,
+      "usd": 4.4784976,
+      "no_cache": 18.742664,
+      "median_seconds": 29.8325200081,
+      "roles": {
+        "parent": {
+          "calls": 222,
+          "input": 2125933,
+          "cached": 1876864,
+          "unknown_read": 0,
+          "written": 0,
+          "unspecified_write": 0,
+          "output": 43380,
+          "usd": 4.4784976
+        }
+      }
+    },
+    "codex_bloated": {
+      "attempts": 49,
+      "accepted": 49,
+      "calls": 217,
+      "missing": 0,
+      "usd": 4.9379072,
+      "no_cache": 41.83232,
+      "median_seconds": 30.3427591324,
+      "roles": {
+        "parent": {
+          "calls": 217,
+          "input": 5004995,
+          "cached": 4854528,
+          "unknown_read": 0,
+          "written": 0,
+          "unspecified_write": 0,
+          "output": 44809,
+          "usd": 4.9379072
+        }
+      }
+    },
+    "v5_withdrawn": {
+      "attempts": 49,
+      "accepted": 45,
+      "calls": 354,
+      "missing": 0,
+      "usd": 2.43902322,
+      "no_cache": 14.4322981,
+      "median_seconds": 52.1665258408,
+      "roles": {
+        "parent": {
+          "calls": 190,
+          "input": 1692085,
+          "cached": 1572736,
+          "unknown_read": 0,
+          "written": 0,
+          "unspecified_write": 0,
+          "output": 20038,
+          "usd": 2.3854064
+        },
+        "worker": {
+          "calls": 164,
+          "input": 722416,
+          "cached": 449792,
+          "unknown_read": 5770,
+          "written": 0,
+          "unspecified_write": 164,
+          "output": 43713,
+          "usd": 0.05361682
+        }
+      }
+    },
+    "v4_9_2_including_infrastructure_failures": {
+      "attempts": 53,
+      "accepted": 47,
+      "calls": 342,
+      "missing": 1,
+      "usd": 2.0663492,
+      "no_cache": 12.4891332,
+      "median_seconds": 40.8132510185,
+      "roles": {
+        "parent": {
+          "calls": 170,
+          "input": 1463444,
+          "cached": 1366144,
+          "unknown_read": 0,
+          "written": 0,
+          "unspecified_write": 0,
+          "output": 17103,
+          "usd": 2.0089776
+        },
+        "worker": {
+          "calls": 172,
+          "input": 748042,
+          "cached": 445440,
+          "unknown_read": 4533,
+          "written": 0,
+          "unspecified_write": 172,
+          "output": 45314,
+          "usd": 0.0573716
+        }
+      }
+    }
+  },
+  "repeat_vs_v4_9_2": {
+    "paired_task_bootstrap_draws": 20000,
+    "seed": 20261214,
+    "saving_fraction_per_accepted_95_interval": [
+      -0.0472459443,
+      0.2539581461
+    ],
+    "both_accepted": 42
+  }
+}

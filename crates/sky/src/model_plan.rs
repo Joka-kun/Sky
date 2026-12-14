@@ -317,29 +317,30 @@ pub fn validate(text: &str, policy: &Policy) -> Result<JsonValue, &'static str> 
             sealed::parse_draft(serialized_draft.as_str()).map_err(|_| INVALID_PLAN)?;
         sealed::validate_draft_authority(&parsed_draft, policy).map_err(|_| INVALID_PLAN)?;
 
-        let mut out = Vec::with_capacity(7);
-        out.push(("status".to_string(), JsonValue::String("ready".to_string())));
-        out.push(("advisory_only".to_string(), JsonValue::Bool(true)));
-        out.push((
-            "task_id".to_string(),
-            JsonValue::String(task_id_str.to_string()),
-        ));
-        out.push((
-            "input_count".to_string(),
-            JsonValue::Number(inputs_arr.len().to_string()),
-        ));
-        out.push((
-            "write_count".to_string(),
-            JsonValue::Number(write_arr.len().to_string()),
-        ));
-        out.push((
-            "check_count".to_string(),
-            JsonValue::Number(checks_arr.len().to_string()),
-        ));
-        out.push((
-            "command_count".to_string(),
-            JsonValue::Number(commands_arr.len().to_string()),
-        ));
+        let out = vec![
+            ("status".to_string(), JsonValue::String("ready".to_string())),
+            ("advisory_only".to_string(), JsonValue::Bool(true)),
+            (
+                "task_id".to_string(),
+                JsonValue::String(task_id_str.to_string()),
+            ),
+            (
+                "input_count".to_string(),
+                JsonValue::Number(inputs_arr.len().to_string()),
+            ),
+            (
+                "write_count".to_string(),
+                JsonValue::Number(write_arr.len().to_string()),
+            ),
+            (
+                "check_count".to_string(),
+                JsonValue::Number(checks_arr.len().to_string()),
+            ),
+            (
+                "command_count".to_string(),
+                JsonValue::Number(commands_arr.len().to_string()),
+            ),
+        ];
 
         Ok(JsonValue::Object(out))
     } else if status_str == "needs_context" {
@@ -364,8 +365,8 @@ pub fn validate(text: &str, policy: &Policy) -> Result<JsonValue, &'static str> 
         for i in 0..req_inputs_arr.len() {
             let si = req_inputs_arr[i].as_str().ok_or(INVALID_PLAN)?;
             crate::contract::validate_path_syntax(si, false).map_err(|_| INVALID_PLAN)?;
-            for j in (i + 1)..req_inputs_arr.len() {
-                let sj = req_inputs_arr[j].as_str().ok_or(INVALID_PLAN)?;
+            for other in &req_inputs_arr[i + 1..] {
+                let sj = other.as_str().ok_or(INVALID_PLAN)?;
                 if si == sj {
                     return Err(INVALID_PLAN);
                 }
@@ -388,13 +389,14 @@ pub fn validate(text: &str, policy: &Policy) -> Result<JsonValue, &'static str> 
             out_req.push(JsonValue::String(s.to_string()));
         }
 
-        let mut out = Vec::with_capacity(3);
-        out.push((
-            "status".to_string(),
-            JsonValue::String("needs_context".to_string()),
-        ));
-        out.push(("advisory_only".to_string(), JsonValue::Bool(true)));
-        out.push(("requested_inputs".to_string(), JsonValue::Array(out_req)));
+        let out = vec![
+            (
+                "status".to_string(),
+                JsonValue::String("needs_context".to_string()),
+            ),
+            ("advisory_only".to_string(), JsonValue::Bool(true)),
+            ("requested_inputs".to_string(), JsonValue::Array(out_req)),
+        ];
 
         Ok(JsonValue::Object(out))
     } else {

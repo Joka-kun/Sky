@@ -121,6 +121,41 @@ with tempfile.TemporaryDirectory() as tmp:
     assert target.read_bytes() == reordered
     print("K09/K12/K13: two trusted projects, reordered fields, comma in one argument", flush=True)
 
+    # Code Mode decides when to yield before a dynamic tool can answer.
+    # Re-registration upgrades profiles with an existing MCP entry as well.
+    modes = [
+        ('[features.code_mode]\nenabled = true\nexperimental_show_cell_overhead = true\n', 120000),
+        ('[features]\ncode_mode = true # operator\n', 120000),
+        ('features = { code_mode = { enabled = true } }\n', 120000),
+        ('[features]\ncode_mode = false\n', None),
+        ('[features.code_mode]\nenabled = false\n', None),
+        ('[features.code_mode]\nenabled = true\ndefault_exec_yield_time_ms = 9000\n', 9000),
+        ('[features.code_mode]\nenabled = true\ndefault_exec_yield_time_ms = 120000\n', 120000),
+        ('[features]\r\ncode_mode_only = true\r\n', 120000),
+        ('[features]\r\ncode_mode = true # operator', 120000),
+        ('[features]\ncode_mode_only = true\n[features.code_mode]\nexperimental_show_cell_overhead = true\n', 120000),
+    ]
+    cleanups = []
+    for index, (seed, expected_wait) in enumerate(modes):
+        home = root / f"code-mode-{index}"
+        home.mkdir()
+        config = home / "config.toml"
+        initial = seed + ("\n\n" + result["codex_toml"] if index == 0 else "")
+        config.write_bytes(initial.encode())
+        cli(outer, home, *register)
+        registered = config.read_bytes()
+        cli(outer, home, *register)
+        assert registered == config.read_bytes()
+        mode = tomllib.loads(registered.decode())["features"]["code_mode"]
+        assert (mode.get("default_exec_yield_time_ms") if isinstance(mode, dict) else None) == expected_wait, mode
+        cleanups.append((config, seed))
+    edited = root / "changed yield"
+    edited.mkdir()
+    edited_config = edited / "config.toml"
+    edited_config.write_text(modes[0][0])
+    cli(outer, edited, *register)
+    edited_config.write_text(edited_config.read_text().replace("120000", "25000"))
+
     second = root / "second profile"
     second.mkdir()
     inline = second / "config.toml"
@@ -163,6 +198,13 @@ with tempfile.TemporaryDirectory() as tmp:
     assert replacement != inline.read_text()
     inline.write_text(replacement)
     cli(outer, root / "uninstall profile", "uninstall", "--base", base, "--yes", "--purge")
+    for config, seed in cleanups:
+        assert tomllib.loads(config.read_text()) == tomllib.loads(seed), config.read_text()
+        if "\r\n" in seed:
+            assert config.read_bytes() == seed.encode(), config.read_bytes()
+        if "# operator" in seed:
+            assert "# operator" in config.read_text()
+    assert tomllib.loads(edited_config.read_text())["features"]["code_mode"]["default_exec_yield_time_ms"] == 25000
     assert not base.exists() and inline.read_text() == replacement
     assert tomllib.loads(target.read_text()) == expected
     assert original in target.read_bytes() and later.strip() in target.read_bytes()

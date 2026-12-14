@@ -511,6 +511,22 @@ pub(crate) fn validate_load(
     Ok(())
 }
 
+fn schema_name(tool: &J) -> Option<&str> {
+    tool.get("function")?.get("name")?.as_str()
+}
+
+/// Keep task-dependent schemas after the reusable part of the catalog.
+pub(crate) fn order_eager_tools(schema: &mut J) {
+    if let J::Array(tools) = schema {
+        tools.sort_by_key(|tool| {
+            matches!(
+                schema_name(tool),
+                Some("code_change" | "code_run" | "code_browser" | "code_computer")
+            )
+        });
+    }
+}
+
 pub(crate) fn tools(schema: &J, messages: &J) -> J {
     let Some(all) = schema.as_array() else {
         return schema.clone();
@@ -524,15 +540,11 @@ pub(crate) fn tools(schema: &J, messages: &J) -> J {
     ];
     let available: Vec<String> = all
         .iter()
-        .filter_map(|tool| {
-            tool.get("function")
-                .and_then(|f| f.get("name"))
-                .and_then(J::as_str)
-        })
+        .filter_map(schema_name)
         .filter(|name| optional.contains(name))
         .map(str::to_string)
         .collect();
-    let mut active = BTreeSet::new();
+    let mut active = Vec::new();
     // Only successful matching metadata receipts activate schemas, never task
     // text, a failed load, or a model's unsupported claim that a tool was loaded.
     let mut pending = BTreeMap::new();
@@ -583,7 +595,10 @@ pub(crate) fn tools(schema: &J, messages: &J) -> J {
                     && let Some(names) = result.get("loaded").and_then(J::as_array)
                 {
                     for name in names.iter().filter_map(J::as_str) {
-                        active.insert(name.to_string());
+                        if available.iter().any(|n| n == name) && !active.iter().any(|n| n == name)
+                        {
+                            active.push(name.to_owned());
+                        }
                     }
                 }
             }
@@ -591,14 +606,7 @@ pub(crate) fn tools(schema: &J, messages: &J) -> J {
     }
     let mut selected: Vec<J> = all
         .iter()
-        .filter(|tool| {
-            let name = tool
-                .get("function")
-                .and_then(|f| f.get("name"))
-                .and_then(J::as_str)
-                .unwrap_or("");
-            !optional.contains(&name) || active.contains(name)
-        })
+        .filter(|tool| !schema_name(tool).is_some_and(|name| optional.contains(&name)))
         .cloned()
         .collect();
     if !available.is_empty() {
@@ -623,6 +631,15 @@ pub(crate) fn tools(schema: &J, messages: &J) -> J {
             }
         }
         selected.push(discovery);
+    }
+    // Preserve the full previous catalog as a prefix across discovery turns.
+    for name in active {
+        if let Some(tool) = all
+            .iter()
+            .find(|tool| schema_name(tool) == Some(name.as_str()))
+        {
+            selected.push(tool.clone());
+        }
     }
     J::Array(selected)
 }
@@ -849,6 +866,33 @@ mod tests {
     }
 
     #[test]
+    fn eager_order_preserves_all_schemas_and_the_order_within_each_group() {
+        let mut schema = crate::one_turn::tool_schema();
+        let original = schema.clone();
+        order_eager_tools(&mut schema);
+        let ordered = schema.as_array().unwrap();
+        let all = original.as_array().unwrap();
+        assert_eq!(ordered.len(), all.len());
+        for dynamic in [false, true] {
+            let group = |tool: &&J| {
+                matches!(
+                    schema_name(tool),
+                    Some("code_change" | "code_run" | "code_browser" | "code_computer")
+                ) == dynamic
+            };
+            assert!(ordered.iter().filter(group).eq(all.iter().filter(group)));
+        }
+        let first = ordered
+            .iter()
+            .position(|t| schema_name(t) == Some("code_change"))
+            .unwrap();
+        assert!(ordered[first..].iter().all(|t| matches!(
+            schema_name(t),
+            Some("code_change" | "code_run" | "code_browser" | "code_computer")
+        )));
+    }
+
+    #[test]
     fn discovery_loads_only_successful_available_tools_and_validates_receipts() {
         let schema = crate::one_turn::tool_schema();
         let mut history = prefix();
@@ -866,7 +910,26 @@ mod tests {
         assert!(crate::model_tool_result::validate(&call, &receipt, &[], 192000).is_ok());
         append(&mut history, "load1", "code_tools", args, receipt);
         assert!(crate::model_tool_result::validate_public_history(&history, &[], 192000).is_ok());
-        assert!(names(&tools(&schema, &history)).contains(&"code_search".into()));
+        let after = tools(&schema, &history);
+        assert!(
+            after
+                .as_array()
+                .unwrap()
+                .starts_with(before.as_array().unwrap())
+        );
+        assert_eq!(names(&after).last().unwrap(), "code_search");
+        let more = parse(r#"{"names":["code_compute","code_search"]}"#);
+        let receipt = load("load2", &more, &catalog_names(false, false, false));
+        append(&mut history, "load2", "code_tools", more, receipt);
+        let again = tools(&schema, &history);
+        assert!(
+            again
+                .as_array()
+                .unwrap()
+                .starts_with(after.as_array().unwrap())
+        );
+        assert_eq!(names(&again).len(), names(&after).len() + 1);
+        assert_eq!(names(&again).last().unwrap(), "code_compute");
         assert!(!names(&tools(&schema, &history)).contains(&"code_browser".into()));
         for bad in [
             r#"{"names":["code_browser"]}"#,
