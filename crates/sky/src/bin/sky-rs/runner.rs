@@ -43,7 +43,7 @@ use finish::{
     terminal_failure_result, write_terminal_failure,
 };
 pub(super) use inputs::{expand_mcp_inputs, parse_max_context_bytes};
-use preflight::missing_tool_hint;
+use preflight::{MISSING_TOOL_HINT, refine_missing_tool_hint};
 use process::WorkerExit;
 use usage::{run_usage, worker_observations};
 

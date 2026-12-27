@@ -48,22 +48,29 @@ pub(super) fn cancellable_preflight<T>(
     }
 }
 
-pub(super) fn missing_tool_hint(executable: Option<&str>) -> String {
-    let toolchain = match executable {
-        Some("node" | "nodejs" | "npm" | "npx") => {
-            Some("Node.js (including the requested executable)")
-        }
-        Some("cargo" | "rustc") => Some("Rust toolchain"),
-        Some("go") => Some("Go toolchain"),
-        Some("python" | "python3") => Some("Python"),
-        _ => None,
-    };
-    match toolchain {
-        Some(toolchain) => format!(
-            "Provision the {toolchain} in the check environment, then rerun the original checks unchanged. For Docker/Podman, verify-image with --check only validates the image; it never installs tools."
-        ),
-        None => "Put prose acceptance criteria in task. Each checks item must start with an executable available in the check environment. If the command is correct, configure an image containing that tool.".into(),
+pub(super) const MISSING_TOOL_HINT: &str = "Put prose acceptance criteria in task. Each checks item must start with an executable available in the check environment. If the command is correct, configure an image containing that tool.";
+
+/// Refine only the generic fallback. A backend can already have a more
+/// specific recovery step, for example for the configured macOS interpreter.
+/// The caller sets the top-level executable from a declared check only.
+pub(super) fn refine_missing_tool_hint(result: &mut JsonValue, engine: Engine) {
+    if util::get_str(result, "next_step") != Some(MISSING_TOOL_HINT) {
+        return;
     }
+    let toolchain = match util::get_str(result, "executable") {
+        Some("node" | "nodejs" | "npm" | "npx") => "Node.js and the requested executable",
+        Some("cargo" | "rustc" | "rustfmt") => "the Rust toolchain",
+        Some("go" | "gofmt") => "the Go toolchain",
+        Some("python" | "python3") => "Python",
+        _ => return,
+    };
+    let mut hint = format!(
+        "Provide {toolchain} in the check environment, then rerun the original checks unchanged."
+    );
+    if matches!(engine, Engine::Docker | Engine::Podman) {
+        hint.push_str(" Use sky-rs verify-image with --check to confirm availability in the image. It never installs tools.");
+    }
+    util::set_field(result, "next_step", s(hint));
 }
 
 impl Run<'_> {
@@ -140,11 +147,7 @@ impl Run<'_> {
                     );
                     util::set_field(&mut result, "check_id", s(&row.id));
                     util::set_field(&mut result, "executable", s(&row.argv[0]));
-                    util::set_field(
-                        &mut result,
-                        "next_step",
-                        s(missing_tool_hint(row.argv.first().map(String::as_str))),
-                    );
+                    util::set_field(&mut result, "next_step", s(MISSING_TOOL_HINT));
                     run_event(
                         trace,
                         "check_executable_missing",
@@ -154,6 +157,7 @@ impl Run<'_> {
                             ("stage", s("preflight")),
                         ],
                     );
+                    refine_missing_tool_hint(&mut result, engine);
                     Some((result, 1))
                 }
                 Err(reason) => {
@@ -210,10 +214,19 @@ impl Run<'_> {
 
 #[cfg(test)]
 mod missing_tool_hint_tests {
-    use super::missing_tool_hint;
+    use super::*;
+
+    fn hint(executable: &str, engine: Engine, fallback: &str) -> String {
+        let mut result = obj(vec![
+            ("executable", s(executable)),
+            ("next_step", s(fallback)),
+        ]);
+        refine_missing_tool_hint(&mut result, engine);
+        util::require_str(&result, "next_step").unwrap()
+    }
 
     #[test]
-    fn known_toolchains_have_actionable_guidance() {
+    fn known_toolchains_preserve_checks_and_use_the_correct_environment() {
         for (executable, toolchain) in [
             ("node", "Node.js"),
             ("nodejs", "Node.js"),
@@ -221,26 +234,41 @@ mod missing_tool_hint_tests {
             ("npx", "Node.js"),
             ("cargo", "Rust toolchain"),
             ("rustc", "Rust toolchain"),
+            ("rustfmt", "Rust toolchain"),
             ("go", "Go toolchain"),
+            ("gofmt", "Go toolchain"),
             ("python", "Python"),
             ("python3", "Python"),
         ] {
-            let hint = missing_tool_hint(Some(executable));
-            assert!(hint.contains(toolchain));
-            assert!(hint.contains("original checks unchanged"));
-            assert!(hint.contains("verify-image with --check only validates the image"));
-            assert!(hint.contains("never installs tools"));
+            for engine in [
+                Engine::Docker,
+                Engine::Podman,
+                Engine::NativeMacos,
+                Engine::Host,
+            ] {
+                let step = hint(executable, engine, MISSING_TOOL_HINT);
+                assert!(step.contains(toolchain));
+                assert!(step.contains("original checks unchanged"));
+                let container = matches!(engine, Engine::Docker | Engine::Podman);
+                assert_eq!(step.contains("verify-image with --check"), container);
+                assert_eq!(step.contains("never installs tools"), container);
+            }
         }
     }
 
     #[test]
-    fn unknown_or_missing_executable_uses_generic_hint() {
-        let generic = missing_tool_hint(None);
+    fn unknown_tools_and_specific_backend_guidance_are_left_alone() {
         assert_eq!(
-            missing_tool_hint(Some("untrusted arbitrary input")),
-            generic
+            hint("untrusted-input", Engine::Docker, MISSING_TOOL_HINT),
+            MISSING_TOOL_HINT
         );
-        assert!(generic.contains("prose acceptance criteria"));
-        assert!(!generic.contains("untrusted arbitrary input"));
+        let native = "Check the configured Python interpreter.";
+        assert_eq!(hint("python3", Engine::NativeMacos, native), native);
+        let mut missing = obj(vec![("next_step", s(MISSING_TOOL_HINT))]);
+        refine_missing_tool_hint(&mut missing, Engine::Docker);
+        assert_eq!(
+            util::get_str(&missing, "next_step"),
+            Some(MISSING_TOOL_HINT)
+        );
     }
 }
