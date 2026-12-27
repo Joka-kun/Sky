@@ -306,7 +306,7 @@ fn run_native_delivery_inner(
                 match delivery_bundle {
                     Some(DeliveryBundle {
                         prepared: mut prep,
-                        _guard,
+                        _guard: guard,
                         cancelled_flag: cancel_flag,
                         deadline,
                         verified,
@@ -543,6 +543,7 @@ fn run_native_delivery_inner(
                             &review,
                             &cancel_flag,
                             deadline,
+                            Some(&guard.marker),
                         ) {
                             Ok(receipt) => {
                                 let receipt_json = receipt.to_json_value();

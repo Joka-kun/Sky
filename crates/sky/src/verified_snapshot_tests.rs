@@ -163,6 +163,7 @@ fn verified_native_snapshot_review_uses_no_second_container() {
             &review,
             &AtomicBool::new(false),
             Instant::now() + Duration::from_secs(30),
+            None,
         )
         .unwrap();
     assert_eq!(applied.status(), "applied");

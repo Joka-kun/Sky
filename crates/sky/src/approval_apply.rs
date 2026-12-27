@@ -216,6 +216,7 @@ impl Approval {
         review: &Review,
         cancel: &std::sync::atomic::AtomicBool,
         deadline: impl Into<crate::model_client::Deadline>,
+        marker: Option<&crate::cancel_marker::CancelMarker>,
     ) -> Result<ApplyReceipt, String> {
         // First operation MUST self.take(producer, package, review), consuming even preflight failure
         let permit = self.take(producer, package, review)?;
@@ -258,7 +259,11 @@ impl Approval {
         let review_digest = review.digest().to_string();
         let plan_revision = plan.revision().to_string();
 
-        let window = ApplyWindow { cancel, deadline };
+        let window = ApplyWindow {
+            cancel,
+            deadline,
+            marker,
+        };
         window.check()?;
 
         // Execute the approved source plan exactly once.

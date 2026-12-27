@@ -3,8 +3,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use super::{Arc, AtomicBool, Duration, Instant, Ordering, Root, thread};
+use crate::cancel_marker::CancelMarker;
 
 pub(super) struct CancelObserverGuard {
+    pub(super) marker: Arc<CancelMarker>,
     done: Arc<AtomicBool>,
     handle: Option<thread::JoinHandle<()>>,
 }
@@ -40,6 +42,8 @@ pub(super) fn spawn_cancel_observer(
     let cancelled_flag = Arc::new(AtomicBool::new(false));
     let done_flag = Arc::new(AtomicBool::new(false));
 
+    let marker = Arc::new(CancelMarker::new(watcher_root, pinned_dev, pinned_inode));
+    let watcher_marker = Arc::clone(&marker);
     let watcher_cancel = Arc::clone(&cancelled_flag);
     let watcher_done = Arc::clone(&done_flag);
 
@@ -54,25 +58,9 @@ pub(super) fn spawn_cancel_observer(
                 watcher_cancel.store(true, Ordering::Release);
                 break;
             }
-            match watcher_root.read("cancel", 2) {
-                Ok(Some(snap)) => {
-                    if snap.dev != pinned_dev
-                        || snap.inode != pinned_inode
-                        || snap.mode & 0o777 != 0o600
-                        || snap.bytes.len() != 1
-                    {
-                        watcher_cancel.store(true, Ordering::Release);
-                        break;
-                    }
-                    if snap.bytes[0] != b'0' {
-                        watcher_cancel.store(true, Ordering::Release);
-                        break;
-                    }
-                }
-                _ => {
-                    watcher_cancel.store(true, Ordering::Release);
-                    break;
-                }
+            if watcher_marker.cancelled() {
+                watcher_cancel.store(true, Ordering::Release);
+                break;
             }
             poll_interval = next_cancel_poll_interval(poll_interval);
         }
@@ -81,6 +69,7 @@ pub(super) fn spawn_cancel_observer(
     Ok((
         cancelled_flag,
         CancelObserverGuard {
+            marker,
             done: done_flag,
             handle: Some(join_handle),
         },

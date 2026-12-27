@@ -14,6 +14,7 @@ pub mod atomic_edits;
 pub mod b64;
 pub mod backups;
 pub mod builtin_check;
+mod cancel_marker;
 pub mod candidate_delivery;
 pub mod checks;
 #[doc(hidden)]

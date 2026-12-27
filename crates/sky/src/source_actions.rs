@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Teo
 // SPDX-License-Identifier: MPL-2.0
 use crate::apply_plan::{Plan, Row};
+use crate::cancel_marker::CancelMarker;
 use crate::file_state::MAX_CAPTURE_PER_FILE;
 use crate::native_fs::{FileSnapshot, Root};
 use crate::workspace::Prepared;
@@ -96,12 +97,15 @@ impl AppliedAction {
 
 pub(crate) struct ApplyWindow<'a> {
     pub(crate) cancel: &'a std::sync::atomic::AtomicBool,
+    pub(crate) marker: Option<&'a CancelMarker>,
     pub(crate) deadline: crate::model_client::Deadline,
 }
 
 impl ApplyWindow<'_> {
     pub(crate) fn check(&self) -> Result<(), String> {
-        if self.cancel.load(std::sync::atomic::Ordering::Acquire) {
+        if self.marker.is_some_and(CancelMarker::cancelled)
+            || self.cancel.load(std::sync::atomic::Ordering::Acquire)
+        {
             return Err("CANCELLED".into());
         }
         if std::time::Instant::now() >= self.deadline {
@@ -467,13 +471,13 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-    fn check_publication(stop: Option<&str>) {
+    fn check_publication(stop: Option<&str>, file_signal: bool) {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
         let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
-            "sky-source-actions-{}-{nonce}-{}",
+            "sky-source-actions-{}-{nonce}-{}-{file_signal}",
             std::process::id(),
             stop.unwrap_or("control")
         ));
@@ -515,12 +519,21 @@ mod tests {
         plan.verify_current(&producer).unwrap();
 
         // Simulate interruption between outer approval and source publication.
+        let state = Root::open(&root).unwrap();
+        let initial = state.create("cancel", b"0", 0o600).unwrap();
+        let marker = CancelMarker::new(state, initial.dev, initial.inode);
         let mut window = ApplyWindow {
             cancel: &cancel,
+            marker: Some(&marker),
             deadline: crate::model_client::Deadline::Unlimited,
         };
         window.check().unwrap();
         match stop {
+            Some("CANCELLED") if file_signal => {
+                // Model the gap between a marker update and the observer's next poll.
+                fs::write(root.join("cancel"), b"1").unwrap();
+                assert!(!cancel.load(Ordering::Acquire));
+            }
             Some("CANCELLED") => cancel.store(true, Ordering::Release),
             Some("DEADLINE_EXCEEDED") => window.deadline = Instant::now().into(),
             _ => {}
@@ -549,16 +562,21 @@ mod tests {
 
     #[test]
     fn cancelled_before_native_publication() {
-        check_publication(Some("CANCELLED"));
+        check_publication(Some("CANCELLED"), false);
+    }
+
+    #[test]
+    fn marker_before_next_native_observer_poll() {
+        check_publication(Some("CANCELLED"), true);
     }
 
     #[test]
     fn expired_before_native_publication() {
-        check_publication(Some("DEADLINE_EXCEEDED"));
+        check_publication(Some("DEADLINE_EXCEEDED"), false);
     }
 
     #[test]
     fn uninterrupted_native_publication() {
-        check_publication(None);
+        check_publication(None, false);
     }
 }
