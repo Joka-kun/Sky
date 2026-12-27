@@ -20,6 +20,7 @@ mod worker;
 mod workspace;
 
 use crate::bench::{format_bench_summary, run_ab_benchmark};
+#[cfg(test)]
 use crate::mcp::handle_mcp_line;
 use crate::provider::HttpGateway;
 use crate::store::{init_store, list_receipts, load_receipt};
@@ -316,22 +317,73 @@ fn run_agent_config(args: &[String], base_dir: &Path) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn run_serve(provider: &ProviderConfig, runs_root: &Path, db_path: &Path) -> ExitCode {
-    let stdin = io::stdin();
-    let mut stdout = io::stdout();
-    let gw = HttpGateway;
-    for line in stdin.lock().lines() {
-        let Ok(line) = line else {
-            break;
-        };
-        if let Some(reply) = handle_mcp_line(&line, provider, runs_root, db_path, &gw)
-            && writeln!(stdout, "{reply}").is_err()
-        {
-            return ExitCode::FAILURE;
-        }
-        let _ = stdout.flush();
+fn write_reply(reply: Option<String>) -> io::Result<()> {
+    if let Some(reply) = reply {
+        let mut out = io::stdout().lock();
+        writeln!(out, "{reply}")?;
+        out.flush()?;
     }
-    ExitCode::SUCCESS
+    Ok(())
+}
+
+fn run_serve(provider: &ProviderConfig, runs_root: &Path, db_path: &Path) -> ExitCode {
+    use std::sync::mpsc::{TrySendError, sync_channel};
+    // Keep mutations serial. Status and cancellation must remain usable while
+    // a provider call is outstanding, even if another delegation is queued.
+    let dispatch = |root: &serde_json::Value| {
+        write_reply(mcp::handle_request(
+            root,
+            provider,
+            runs_root,
+            db_path,
+            &HttpGateway,
+        ))
+    };
+    let result = std::thread::scope(|scope| -> io::Result<()> {
+        let (tx, rx) = sync_channel(8);
+        let work = scope.spawn(move || -> io::Result<()> {
+            for root in rx {
+                dispatch(&root)?;
+            }
+            Ok(())
+        });
+        for line in io::stdin().lock().lines() {
+            let root = match mcp::parse_request(&line?) {
+                Ok(root) => root,
+                Err(reply) => {
+                    write_reply(reply)?;
+                    continue;
+                }
+            };
+            let name = root
+                .pointer("/params/name")
+                .and_then(serde_json::Value::as_str);
+            if root["method"] == "tools/call"
+                && matches!(
+                    name,
+                    Some("sky_delegate" | "sky_run" | "sky_delegate_batch" | "sky_apply")
+                )
+            {
+                match tx.try_send(root) {
+                    Ok(()) => (),
+                    Err(TrySendError::Full(req)) => write_reply(mcp::busy_reply(&req))?,
+                    Err(TrySendError::Disconnected(_)) => {
+                        return Err(io::Error::other("Sky worker stopped"));
+                    }
+                }
+            } else {
+                dispatch(&root)?;
+            }
+        }
+        drop(tx);
+        work.join()
+            .map_err(|_| io::Error::other("Sky worker panicked"))?
+    });
+    if result.is_ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
 fn run_delegate_cli(

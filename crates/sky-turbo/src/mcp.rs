@@ -182,6 +182,7 @@ fn tools_list() -> Value {
     })
 }
 
+#[cfg(test)]
 pub fn handle_mcp_line<G: ModelGateway + Sync>(
     line: &str,
     provider: &ProviderConfig,
@@ -189,20 +190,40 @@ pub fn handle_mcp_line<G: ModelGateway + Sync>(
     db_path: &Path,
     gateway: &G,
 ) -> Option<String> {
-    let trimmed = line.trim();
-    if trimmed.is_empty() {
-        return None;
+    match parse_request(line) {
+        Ok(root) => handle_request(&root, provider, runs_root, db_path, gateway),
+        Err(reply) => reply,
     }
-    let root: Value = match serde_json::from_str(trimmed) {
-        Ok(v) => v,
-        Err(e) => {
-            return Some(json_rpc_error(
-                &Value::Null,
-                -32700,
-                &format!("parse error: {e}"),
-            ));
-        }
-    };
+}
+
+pub fn parse_request(line: &str) -> Result<Value, Option<String>> {
+    if line.trim().is_empty() {
+        return Err(None);
+    }
+    serde_json::from_str(line).map_err(|e| {
+        Some(json_rpc_error(
+            &Value::Null,
+            -32700,
+            &format!("parse error: {e}"),
+        ))
+    })
+}
+
+pub fn busy_reply(root: &Value) -> Option<String> {
+    Some(json_rpc_error(
+        root.get("id")?,
+        -32000,
+        "Sky request queue full",
+    ))
+}
+
+pub fn handle_request<G: ModelGateway + Sync>(
+    root: &Value,
+    provider: &ProviderConfig,
+    runs_root: &Path,
+    db_path: &Path,
+    gateway: &G,
+) -> Option<String> {
     let id = root.get("id")?;
     let method = root.get("method").and_then(Value::as_str).unwrap_or("");
 
