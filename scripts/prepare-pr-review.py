@@ -28,7 +28,8 @@ def git(root, *args, check=True):
 
 
 def diff_bytes(root, local_head, fetched_sha, limit):
-    command = ["git", "diff", "--no-ext-diff", "--no-textconv", "--binary",
+    command = ["git", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--binary",
+               "--src-prefix=a/", "--dst-prefix=b/",
                "--ignore-submodules=none", "--submodule=short",
                f"{local_head}...{fetched_sha}"]
     process = subprocess.Popen(command, cwd=root, stdout=subprocess.PIPE,

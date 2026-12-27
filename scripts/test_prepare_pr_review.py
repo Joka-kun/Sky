@@ -141,11 +141,22 @@ class PrepareTests(unittest.TestCase):
             self.assertFalse(wrong_output.exists())
             assert_refs_removed()
 
+            git("config", "color.diff", "always", cwd=repo)
             output = base / "review.diff"
             size = review.prepare(17, pr_sha, output, root=repo)
             self.assertGreater(size, 0)
             self.assertIn(b"changed", output.read_bytes())
+            self.assertNotIn(b"\x1b[", output.read_bytes())
+            git("apply", "--check", str(output), cwd=repo)
             self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+            assert_refs_removed()
+
+            git("config", "diff.noprefix", "true", cwd=repo)
+            without_prefix = base / "noprefix.diff"
+            review.prepare(17, pr_sha, without_prefix, root=repo)
+            self.assertIn(b"diff --git a/file.txt b/file.txt", without_prefix.read_bytes())
+            self.assertEqual(without_prefix.read_bytes(), output.read_bytes())
+            git("apply", "--check", str(without_prefix), cwd=repo)
             assert_refs_removed()
 
             overflow = base / "overflow.diff"
