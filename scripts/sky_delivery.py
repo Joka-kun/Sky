@@ -44,17 +44,19 @@ def _result(reply):
     return data
 
 
-def _project_success(data):
+def _project_success(data, *, checking=False):
     # MCP isError covers the tool call. A project can separately report
     # failure in its JSON payload, even when it echoes the requested files.
-    for key in ("ok", "success"):
+    for key in ("ok", "success", "passed"):
         _require(data.get(key, True) is True)
     for key in ("timed_out", "cancelled"):
         _require(data.get(key, False) is False)
     if "state" in data:
-        _require(data["state"] in ("SUCCEEDED", "DONE", "COMPLETED", "SUCCESS", "OK", "STAGED", "DELIVERED"))
-    if "exit" in data:
-        _require(type(data["exit"]) is int and data["exit"] == 0)
+        states = ("SUCCEEDED", "DONE", "COMPLETED", "SUCCESS", "OK")
+        states += ("PASSED",) if checking else ("STAGED", "DELIVERED")
+        _require(data["state"] in states)
+    if checking or "exit" in data:
+        _require(type(data.get("exit")) is int and data["exit"] == 0)
 
 
 def sky_run_tool():
@@ -113,7 +115,7 @@ class PreparedDelivery:
         _project_success(transfer)
         _require(transfer.get("receipt") == digest and transfer.get("changed_files") == files)
         check = self._invoke("project", "public_check")
-        _require(type(check.get("exit")) is int and check["exit"] == 0)
+        _project_success(check, checking=True)
         return _reply({"state": "SUCCEEDED", "candidate_receipt_sha256": digest,
                        "delivered": len(files), "public_exit": 0})
 

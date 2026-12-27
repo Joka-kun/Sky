@@ -90,8 +90,19 @@ class DeliveryTests(unittest.TestCase):
             {"success": False}, {"timed_out": True}, {"exit": 1}, {"ok": 1},
         ])
 
+    def test_zero_exit_cannot_override_a_failed_or_interrupted_public_check(self):
+        self.assert_rejected_once("public_check", [
+            {"passed": False}, {"ok": False}, {"state": "FAILED"}, {"state": "TIMEOUT"},
+            {"cancelled": True}, {"timed_out": True}, {"passed": 1}, {"state": "STAGED"},
+        ])
+
+    def test_explicit_success_is_compatible_with_minimal_receipts(self):
+        self.receipts["deliver_candidate"].update(ok=True, state="STAGED", exit=0)
+        self.receipts["public_check"].update(passed=True, state="PASSED", timed_out=False)
+        self.assertFalse(self.tool().call_tool("sky_run", {})["isError"])
+
     def test_stop_on_mismatched_import_or_failed_check_and_never_repeat(self):
-        for step, value in [("public_check", {"exit": 3}), ("public_check", {"exit": False}),
+        for step, value in [("public_check", {}), ("public_check", {"exit": 3}), ("public_check", {"exit": False}),
                             ("public_check", '{"exit":2,"exit":0}'), ("deliver_candidate", {"receipt": ""}),
                             ("deliver_candidate", {"receipt": "f"*64, "changed_files": {}})]:
             self.receipts[step] = value
