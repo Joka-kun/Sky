@@ -106,25 +106,87 @@ pub(super) fn model_cli_run_delivery_backend(args: &[String]) -> i32 {
         }
     };
 
-    match model_cli_encode_delivery(
+    let (json, code) = render_delivery(
         outcome,
         tools_used,
         terminal,
         delivery,
         delivery_error,
-        4194304,
+        exit_code,
+    );
+    println!("{json}");
+    code
+}
+
+const MAX_OUTPUT: usize = 4_194_304;
+
+fn render_delivery(
+    outcome: sky::model_loop::Outcome,
+    tools_used: u64,
+    terminal: bool,
+    delivery: Option<JsonValue>,
+    delivery_error: Option<String>,
+    exit_code: i32,
+) -> (String, i32) {
+    let model_ok = outcome.error.is_none();
+    if let Ok(json) = model_cli_encode_delivery(
+        outcome,
+        tools_used,
+        terminal,
+        delivery.as_ref(),
+        delivery_error.as_deref(),
+        MAX_OUTPUT,
     ) {
-        Ok(json) => {
-            println!("{}", json);
-            exit_code
+        return (json, exit_code);
+    }
+
+    // Publication may have completed. Dropping turn history must not
+    // change the reported delivery outcome or hide a rollback warning.
+    let mut report = JsonValue::Object(vec![
+        ("ok".into(), JsonValue::Bool(false)),
+        ("model_ok".into(), JsonValue::Bool(model_ok)),
+        ("error".into(), JsonValue::String("OUTPUT_LIMIT".into())),
+        (
+            "delivery_error".into(),
+            delivery_error
+                .map(|code| {
+                    if code.len() <= 128 {
+                        code
+                    } else {
+                        "OUTPUT_LIMIT".into()
+                    }
+                })
+                .map(JsonValue::String)
+                .unwrap_or(JsonValue::Null),
+        ),
+        ("turns".into(), JsonValue::Array(Vec::new())),
+        (
+            "tools_used".into(),
+            JsonValue::Number(tools_used.to_string()),
+        ),
+        ("terminal".into(), JsonValue::Bool(terminal)),
+        ("delivery".into(), delivery.unwrap_or(JsonValue::Null)),
+    ]);
+    if sky::json::encoded_len(&report, MAX_OUTPUT, 64).is_none() {
+        // The receipt alone can exceed the remaining budget. Copy only
+        // bounded fields from the apply record and flag the partial receipt.
+        let mut summary = vec![("truncated".into(), JsonValue::Bool(true))];
+        if let Some(receipt) = report.get("delivery") {
+            for key in ["status", "rollback", "revision"] {
+                if let Some(value) = receipt.get(key).and_then(JsonValue::as_str)
+                    && value.len() <= 128
+                {
+                    summary.push((key.into(), JsonValue::String(value.into())));
+                }
+            }
         }
-        Err(_) => {
-            println!(
-                "{{\"ok\":false,\"model_ok\":false,\"error\":\"OUTPUT_LIMIT\",\"delivery\":null,\"delivery_error\":\"NATIVE_DELIVERY_NOT_ELIGIBLE\",\"turns\":[],\"tools_used\":0,\"terminal\":false}}"
-            );
-            1
+        if let JsonValue::Object(fields) = &mut report
+            && let Some((_, receipt)) = fields.iter_mut().find(|(key, _)| key == "delivery")
+        {
+            *receipt = JsonValue::Object(summary);
         }
     }
+    (sky::json::stringify(&report), 1)
 }
 
 fn invalid_arguments() -> i32 {
@@ -138,8 +200,8 @@ fn invalid_arguments() -> i32 {
         0,
         false,
         None,
-        Some("INVALID_ARGUMENT".to_string()),
-        4194304,
+        Some("INVALID_ARGUMENT"),
+        MAX_OUTPUT,
     ) {
         Ok(json) => {
             println!("{}", json);
@@ -164,8 +226,8 @@ fn startup_failure(err_msg: &str) -> i32 {
         0,
         false,
         None,
-        Some("NATIVE_DELIVERY_NOT_ELIGIBLE".to_string()),
-        4194304,
+        Some("NATIVE_DELIVERY_NOT_ELIGIBLE"),
+        MAX_OUTPUT,
     ) {
         Ok(json) => {
             println!("{}", json);
@@ -177,5 +239,107 @@ fn startup_failure(err_msg: &str) -> i32 {
             );
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sky::json::parse;
+
+    fn transcript(turns: usize) -> sky::model_loop::Outcome {
+        sky::model_loop::Outcome {
+            messages: JsonValue::Null,
+            turns: (0..turns)
+                .map(|_| sky::one_turn::Outcome {
+                    rejected_tool_turn: None,
+                    content: None,
+                    reasoning_content: None,
+                    finish_reason: Some("tool_calls".into()),
+                    usage: None,
+                    tool_calls: vec![],
+                    tool_results: vec![JsonValue::String("x".repeat(128 * 1024))],
+                    error: None,
+                })
+                .collect(),
+            error: None,
+        }
+    }
+
+    #[test]
+    fn oversized_transcript_keeps_actual_delivery_and_tool_count() {
+        let receipt = parse(r#"{"applied_paths":["a.txt"],"error":null,"rollback":"not-needed","status":"applied"}"#).unwrap();
+        let (json, code) =
+            render_delivery(transcript(36), 36, false, Some(receipt.clone()), None, 0);
+        assert_eq!(code, 1);
+        assert!(json.len() <= MAX_OUTPUT);
+        let report = parse(&json).unwrap();
+        assert_eq!(report.get("error").unwrap().as_str(), Some("OUTPUT_LIMIT"));
+        assert_eq!(report.get("delivery"), Some(&receipt), "{json}");
+        assert_eq!(report.get("delivery_error"), Some(&JsonValue::Null));
+        assert_eq!(report.get("ok"), Some(&JsonValue::Bool(false)));
+        assert_eq!(report.get("model_ok"), Some(&JsonValue::Bool(true)));
+        assert_eq!(
+            report.get("tools_used"),
+            Some(&JsonValue::Number("36".into()))
+        );
+        assert_eq!(report.get("turns").unwrap().as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn oversized_receipt_retains_rollback_warning() {
+        let mut receipt =
+            parse(r#"{"status":"failed","rollback":"indeterminate","revision":"r1"}"#).unwrap();
+        if let JsonValue::Object(fields) = &mut receipt {
+            fields.push((
+                "acceptance".into(),
+                JsonValue::String("x".repeat(MAX_OUTPUT)),
+            ));
+        }
+        let failure = "NATIVE_DELIVERY_APPLY_FAILED";
+        let (json, code) = render_delivery(
+            transcript(0),
+            1,
+            true,
+            Some(receipt),
+            Some(failure.into()),
+            1,
+        );
+        assert_eq!(code, 1);
+        assert!(json.len() <= MAX_OUTPUT);
+        let report = parse(&json).unwrap();
+        assert_eq!(
+            report.get("delivery_error").unwrap().as_str(),
+            Some(failure)
+        );
+        let compact = report.get("delivery").unwrap();
+        assert_eq!(
+            compact.get("rollback").unwrap().as_str(),
+            Some("indeterminate")
+        );
+        assert_eq!(compact.get("status").unwrap().as_str(), Some("failed"));
+        assert_eq!(compact.get("truncated"), Some(&JsonValue::Bool(true)));
+        assert_eq!(report.get("terminal"), Some(&JsonValue::Bool(true)));
+    }
+
+    #[test]
+    fn oversized_transcript_preserves_a_stop_before_delivery() {
+        let reason = "NATIVE_DELIVERY_CANCELLED";
+        let (json, code) = render_delivery(transcript(36), 36, false, None, Some(reason.into()), 1);
+        assert_eq!(code, 1);
+        let report = parse(&json).unwrap();
+        assert_eq!(report.get("delivery"), Some(&JsonValue::Null));
+        assert_eq!(report.get("delivery_error").unwrap().as_str(), Some(reason));
+    }
+
+    #[test]
+    fn ordinary_delivery_retains_success_and_transcript() {
+        let receipt = parse(r#"{"error":null,"status":"applied"}"#).unwrap();
+        let (json, code) = render_delivery(transcript(1), 1, false, Some(receipt.clone()), None, 0);
+        assert_eq!(code, 0);
+        let report = parse(&json).unwrap();
+        assert_eq!(report.get("ok"), Some(&JsonValue::Bool(true)));
+        assert_eq!(report.get("delivery"), Some(&receipt));
+        assert_eq!(report.get("turns").unwrap().as_array().unwrap().len(), 1);
     }
 }
