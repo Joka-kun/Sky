@@ -602,6 +602,16 @@ fn execute_resolved<G: ModelGateway>(
     };
     save_receipt(db_path, &initial)?;
 
+    let mut usage = UsageSummary::default();
+    let mut expected = "RUNNING";
+    let ensure_active = || -> SkyResult<()> {
+        if crate::store::cancelled(db_path, contract)? {
+            return Err(crate::types::SkyError::Cancelled(
+                contract.request_id.clone(),
+            ));
+        }
+        Ok(())
+    };
     let result = (|| -> SkyResult<Receipt> {
         // A hit skips the model, not verification. Copy only token-bound changes
         // into this request's own candidate and mint a fresh, request-bound token.
@@ -625,10 +635,7 @@ fn execute_resolved<G: ModelGateway>(
             tool_calls: Vec::new(),
             reasoning_items: Vec::new(),
         }];
-        let mut usage = UsageSummary {
-            cache_hit: cached.is_some(),
-            ..UsageSummary::default()
-        };
+        usage.cache_hit = cached.is_some();
         let mut final_summary = cached
             .as_ref()
             .map(|r| r.summary.clone())
@@ -662,6 +669,7 @@ fn execute_resolved<G: ModelGateway>(
                 break;
             }
 
+            ensure_active()?;
             let turn_resp = match gateway.complete(
                 provider,
                 system_prompt,
@@ -717,6 +725,7 @@ fn execute_resolved<G: ModelGateway>(
             }
 
             for (index, tc) in turn_resp.tool_calls.iter().enumerate() {
+                ensure_active()?;
                 usage.tool_calls += 1;
                 let outcome = execute_worker_tool(&ws, tc, db_path);
                 usage.check_cache_hits += outcome.check_cache_hits;
@@ -767,6 +776,7 @@ fn execute_resolved<G: ModelGateway>(
             worker_err_code = Some("INCOMPLETE_SUBMISSION".into());
             worker_err_msg = Some("expected changes and all declared new files".into());
         }
+        ensure_active()?;
         let checks = match fused_checks {
             _ if worker_err_code.is_some() => Vec::new(),
             Some(vc) => vc,
@@ -821,7 +831,7 @@ fn execute_resolved<G: ModelGateway>(
             baseline: ws.baseline.clone(),
             applied_files: Vec::new(),
             checks,
-            usage,
+            usage: usage.clone(),
             verified_artifact,
             unified_diff,
             apply_token,
@@ -834,11 +844,37 @@ fn execute_resolved<G: ModelGateway>(
         if contract.auto_apply
             && let Some(token) = &receipt.apply_token
         {
+            // Claim the point of no return before any project write. Do
+            // not expose a consumable token or hold a DB lock during I/O.
+            let mut claim = initial.clone();
+            claim.state = "APPLYING".into();
+            claim.updated_at_ns = now_ns();
+            claim.usage = usage.clone();
+            if !crate::store::transition(db_path, &claim, "RUNNING")? {
+                return Err(crate::types::SkyError::Cancelled(
+                    contract.request_id.clone(),
+                ));
+            }
+            expected = "APPLYING";
             receipt.applied_files = apply_verified_receipt(&receipt, token)?;
             receipt.apply_token = None;
         }
         Ok(receipt)
     })();
+    let finish_cancelled = |mut usage: UsageSummary| -> SkyResult<Receipt> {
+        let mut r = crate::store::load_receipt(db_path, &contract.project, &contract.request_id)?
+            .filter(|r| r.state == "CANCELLED")
+            .ok_or_else(|| crate::types::SkyError::Store("unexpected run state".into()))?;
+        usage.estimated_cost_micros = usage.estimate_frontier_micros();
+        r.usage = usage;
+        r.updated_at_ns = now_ns();
+        if !crate::store::transition(db_path, &r, "CANCELLED")? {
+            return Err(crate::types::SkyError::Store(
+                "cancelled run changed".into(),
+            ));
+        }
+        Ok(r)
+    };
     let receipt = match result {
         Ok(receipt) => receipt,
         Err(e) => {
@@ -847,11 +883,17 @@ fn execute_resolved<G: ModelGateway>(
             failure.error_code = Some(e.code().into());
             failure.error_message = Some(e.to_string());
             failure.updated_at_ns = now_ns();
-            save_receipt(db_path, &failure)?;
+            usage.estimated_cost_micros = usage.estimate_frontier_micros();
+            failure.usage = usage;
+            if !crate::store::transition(db_path, &failure, expected)? {
+                return finish_cancelled(failure.usage);
+            }
             return Err(e);
         }
     };
-    save_receipt(db_path, &receipt)?;
+    if !crate::store::transition(db_path, &receipt, expected)? {
+        return finish_cancelled(receipt.usage);
+    }
     if receipt.state == "SUCCEEDED" && contract.enable_cache && receipt.apply_token.is_some() {
         let _ = store_task_cache(db_path, &tkey, &receipt, now_ns());
     }

@@ -922,3 +922,63 @@ fn full_and_partial_read_labels_match_the_rendered_input() {
         assert!(prompt.contains(&format!("--- READ PARTIAL: {path} ---")));
     }
 }
+
+#[test]
+fn cancellation_during_inference_prevents_writes_and_retains_usage() {
+    struct Cancel<'a>(&'a Contract, &'a Path);
+    impl crate::provider::ModelGateway for Cancel<'_> {
+        fn complete(
+            &self,
+            _: &ProviderConfig,
+            _: &str,
+            _: &[crate::provider::ChatMessage],
+            _: u64,
+            _: bool,
+        ) -> SkyResult<ModelTurnResponse> {
+            assert!(crate::store::cancel_run(
+                self.1,
+                &self.0.project,
+                &self.0.request_id,
+                crate::worker::now_ns()
+            )?);
+            Ok(ModelTurnResponse {
+                usage: crate::provider::TokenUsage {
+                    input_tokens: 87,
+                    output_tokens: 33,
+                    ..Default::default()
+                },
+                tool_calls: vec![ToolCall {
+                    id: "change".into(),
+                    name: "batch_edit_verify".into(),
+                    arguments_json: r#"{"edits":[{"path":"source.txt","content":"after"}]}"#.into(),
+                }],
+                ..Default::default()
+            })
+        }
+    }
+    let f = Fixture::new();
+    let db = f.root.join("db");
+    let mut c = f.contract("stop");
+    c.auto_apply = true;
+    let r = execute_delegation(
+        &c,
+        &ProviderConfig::default(),
+        &f.root.join("runs"),
+        &db,
+        &Cancel(&c, &db),
+    )
+    .unwrap();
+    assert_eq!(r.state, "CANCELLED");
+    assert_eq!(r.usage.input_tokens, 87);
+    assert_eq!(r.usage.tool_calls, 0);
+    assert!(r.apply_token.is_none());
+    assert_eq!(
+        fs::read_to_string(f.project.join("source.txt")).unwrap(),
+        "before"
+    );
+    assert_eq!(
+        crate::store::load_receipt(&db, &c.project, "stop").unwrap(),
+        Some(r)
+    );
+    assert!(!crate::store::cancel_run(&db, &c.project, "stop", crate::worker::now_ns()).unwrap());
+}

@@ -122,11 +122,44 @@ pub fn load_receipt(db_path: &Path, project: &str, request_id: &str) -> SkyResul
     })
 }
 
+// Atomic across processes sharing the same base. A stale cancellation may
+// never overwrite a finished run, nor may a late worker undo cancellation.
+pub fn transition(db_path: &Path, receipt: &Receipt, expected: &str) -> SkyResult<bool> {
+    let encoded = serde_json::to_string(receipt).map_err(|e| SkyError::Json(e.to_string()))?;
+    with_store(db_path, |conn| {
+        conn.execute(
+            "UPDATE runs SET state=?1,receipt_json=?2,updated_at_ns=?3
+          WHERE project=?4 AND request_id=?5 AND state=?6",
+            params![
+                receipt.state,
+                encoded,
+                receipt.updated_at_ns as i64,
+                receipt.project,
+                receipt.request_id,
+                expected
+            ],
+        )
+        .map(|n| n == 1)
+        .map_err(|e| map_db("transition", e))
+    })
+}
+
+pub fn cancelled(db_path: &Path, c: &crate::types::Contract) -> SkyResult<bool> {
+    with_store(db_path, |conn| {
+        conn.query_row(
+            "SELECT state='CANCELLED' FROM runs WHERE project=?1 AND request_id=?2",
+            params![c.project, c.request_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| map_db("cancelled", e))
+    })
+}
+
 pub fn cancel_run(db_path: &Path, project: &str, request_id: &str, now_ns: u64) -> SkyResult<bool> {
     let Some(mut rec) = load_receipt(db_path, project, request_id)? else {
         return Ok(false);
     };
-    if matches!(rec.state.as_str(), "SUCCEEDED" | "FAILED" | "CANCELLED") {
+    if rec.state != "RUNNING" {
         return Ok(false);
     }
     rec.state = "CANCELLED".into();
@@ -134,8 +167,7 @@ pub fn cancel_run(db_path: &Path, project: &str, request_id: &str, now_ns: u64) 
     rec.error_code = Some("CANCELLED".into());
     rec.error_message = Some("cancelled by operator".into());
     rec.updated_at_ns = now_ns;
-    save_receipt(db_path, &rec)?;
-    Ok(true)
+    transition(db_path, &rec, "RUNNING")
 }
 
 pub fn list_receipts(db_path: &Path, limit: usize) -> SkyResult<Vec<Receipt>> {
