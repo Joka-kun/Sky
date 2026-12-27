@@ -327,7 +327,7 @@ fn tools(base: &Path, grants: &SessionGrants, client: sky::mcp_server::ClientGui
                                 (
                                     "description",
                                     util::s(
-                                        "One executable command per string (argv with POSIX quoting, no .git).",
+                                        "One executable command per string (argv with POSIX quoting, no .git or VAR=value prefix). Container checks use tools in the pinned image. If rg is missing, verify grep is installed and equivalent for the required check before using it.",
                                     ),
                                 ),
                             ]),

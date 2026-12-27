@@ -851,6 +851,68 @@ fn max_changed_files_rejects_a_second_created_file() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
+fn go_lexer_survives_session_copy_and_real_check() {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = Project(
+        std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("sky-go-{nonce}-{}", std::process::id())),
+    );
+    let project = root.0.join("project");
+    let base = root.0.join("install");
+    fs::create_dir_all(project.join("token")).unwrap();
+    fs::write(project.join("token/token.go"), "package token\n").unwrap();
+    fs::write(project.join("token/data.json"), "unselected").unwrap();
+    install(&base);
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    cli(
+        &base,
+        "setup",
+        &[
+            "--model",
+            "fixture",
+            "--base-url",
+            &url,
+            "--engine",
+            "native",
+        ],
+    );
+    let model = thread::spawn(move || {
+        for turn in 0..2 {
+            answer_turn(listener.accept().unwrap().0, turn);
+        }
+    });
+    let mut client = SessionClient::open(&base);
+    let project_json = json::stringify(&JsonValue::String(project.to_str().unwrap().into()));
+    let request = format!(
+        r#"{{"name":"sky_delegate","arguments":{{"request_id":"lexer","task":"Create answer.md containing OK","project":{project_json},"read":["token/token.go"],"create":["answer.md"],"checks":["python3 -I -c \"from pathlib import Path; assert Path('token/token.go').read_text().strip() == 'package token' and not Path('token/data.json').exists() and Path('answer.md').read_text() == 'OK'\""]}}}}"#,
+    );
+    let rejected = client.rpc(
+        2,
+        "tools/call",
+        &request
+            .replace("token/token.go", "token/data.json")
+            .replace("\"lexer\"", "\"unrelated\""),
+    );
+    assert!(json::stringify(&rejected).contains("forbidden secret/config/credential"));
+    let result = client.rpc(3, "tools/call", &request);
+    let receipt = parsed_receipt((result.clone(), json::stringify(&result)));
+    assert_eq!(
+        receipt.get("state").and_then(JsonValue::as_str),
+        Some("SUCCEEDED"),
+        "{receipt:?}"
+    );
+    client.close();
+    model.join().unwrap();
+}
+
+#[test]
 fn session_source_set_reserves_exact_paths_and_never_rescans_on_replay() {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)

@@ -394,7 +394,9 @@ fn configure_profile(
         .ok_or("Invalid MCP block")?;
     let update = match sky_entry(&doc)? {
         Some(current) if matches_entry(current, wanted) => managed,
-        Some(_) => return Err("Existing Sky registration differs; merge manually".into()),
+        Some(_) => return Err(
+            "Existing Sky registration differs. To switch a managed installation, run agent-config --codex --unregister --base OLD_PREFIX, then agent-config --codex --base NEW_PREFIX. Review custom entries manually. For a different check image, use setup --project in the current installation.".into(),
+        ),
         None => {
             if let Ok(bytes) = append(managed.as_deref().unwrap_or(original), addition) {
                 Some(bytes)

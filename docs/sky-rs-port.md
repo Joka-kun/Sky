@@ -172,6 +172,8 @@ Use the full ID or select a level with `--effort`. MCP checks the final model ID
 
 ### Project images
 
+One registration and one ChatGPT sign-in can serve several projects with different images. Use a project binding to keep the installation and its OAuth session in place. If you need a separate installation, sign in there independently. Do not copy `auth/chatgpt.json` between prefixes. A refresh in one installation can invalidate the other copy.
+
 Configure a Docker or Podman installation first. To check a project with a different local image, use the installed binary and a full image ID. Keep the installation and the project in separate directories.
 
 ```sh

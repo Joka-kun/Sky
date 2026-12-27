@@ -207,13 +207,14 @@ fn verify_inner(
                         .collect(),
                 ),
             );
-            util::set_field(
-                &mut report,
-                "next_step",
-                JsonValue::String(format!(
+            let hint = if tool == "rg" {
+                "Add ripgrep to the check image. For simple searches, verify that grep is installed and provides equivalent coverage before changing the check.".to_owned()
+            } else {
+                format!(
                     "Add '{tool}' to the check image (see images/Dockerfile.*) or choose a command the image provides, then rerun verify-image."
-                )),
-            );
+                )
+            };
+            util::set_field(&mut report, "next_step", JsonValue::String(hint));
             super::print_json(&report);
             Ok(1)
         }

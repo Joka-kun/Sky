@@ -385,9 +385,18 @@ fn validate_path(p: &str, is_write: bool, _is_private_directory: bool) -> Result
             "c", "cc", "cpp", "h", "hpp", "cs", "rb", "php", "lua",
         ];
         let is_terminal = idx + 1 == num_segments;
-        // Exact lexical source names are ordinary code, not bearer-token files.
-        // Keep the exception terminal, ASCII and source-only: credential aliases,
-        // token directories and data files retain the previous rejection policy.
+        // Go lexers often define package token in token/token.go. Check the
+        // complete suffix, since admitting a directory alone must never admit
+        // arbitrary descendants. Private copies also validate each parent.
+        let go_source = if _is_private_directory {
+            is_terminal && seg == "token"
+        } else {
+            matches!(
+                &segments[idx..],
+                ["token.go" | "token_test.go"] | ["token", "token.go" | "token_test.go"]
+            )
+        };
+        // Other lexical source exceptions apply only to the final component.
         let is_lexical_source = is_terminal
             && seg.is_ascii()
             && seg_lower.rsplit_once('.').is_some_and(|(stem, ext)| {
@@ -428,7 +437,7 @@ fn validate_path(p: &str, is_write: bool, _is_private_directory: bool) -> Result
             || (seg_lower.contains("password")
                 && !is_password_validation_source
                 && !is_component_password_source)
-            || (seg_lower.contains("token") && !is_lexical_source);
+            || (seg_lower.contains("token") && !is_lexical_source && !go_source);
 
         let has_config = seg_lower.contains("config");
         let is_allowed_config = if has_config && is_terminal && seg.is_ascii() {
@@ -965,6 +974,49 @@ mod tests {
             "src/PasswordComponents/Form.tsx",
         ] {
             assert!(validate_path_syntax(path, false).is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn go_lexer_sources_do_not_grant_the_directory() {
+        for write in [false, true] {
+            for path in [
+                "token.go",
+                "lang/token.go",
+                "token/token.go",
+                "src/token/token_test.go",
+            ] {
+                assert!(validate_path_syntax(path, write).is_ok(), "{path}");
+            }
+            for path in [
+                "token",
+                "token/helper.go",
+                "token/token.json",
+                "token/token.go.bak",
+                "token/secret.go",
+                "token/token/token.go",
+                "token/nested/token.go",
+                "api_token.go",
+                "tokens/token.go",
+                "Token/token.go",
+                "TOKEN.go",
+                "token.env",
+                "token/token.go/key",
+                "secret/token.go",
+                "token/../token.go",
+            ] {
+                assert!(validate_path_syntax(path, write).is_err(), "{path}");
+            }
+        }
+        assert!(validate_private_directory_path("src/token").is_ok());
+        for path in [
+            "token/token",
+            "token/data",
+            "token.go",
+            "api_token",
+            "secret/token",
+        ] {
+            assert!(validate_private_directory_path(path).is_err(), "{path}");
         }
     }
 
