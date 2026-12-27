@@ -68,6 +68,34 @@ class Prices(unittest.TestCase):
         data["codex"]["usage"].pop("usage_evidence")
         self.assertIsNone(price(data)["solo"]["estimated_usd"])
 
+    def test_partial_cache_write_coverage_and_controls(self):
+        fields = ("cache_write_tokens", "cache_write_30m_tokens", "cache_write_12h_tokens")
+        for field in fields:
+            for change in (
+                {field: None, "known_tokens": {field: 1}},
+                {field: 42, "known_tokens": {}},
+            ):
+                data = receipt()
+                worker = data["codex_sky"]["worker_usage"]
+                worker["usage_counts"][field] = 1
+                worker.update(change)
+                result = price(data)
+                self.assertIsNone(result["sky"]["estimated_usd"])
+                self.assertTrue(any("cache writes need a provider-specific rate" in problem
+                                    for problem in result["sky"]["missing"]))
+            for change in (
+                {field: 0, "known_tokens": {}},
+                {field: None, "known_tokens": {field: 0}},
+                {field: None, "known_tokens": {}},
+                {"known_tokens": None},
+            ):
+                data = receipt()
+                worker = data["codex_sky"]["worker_usage"]
+                worker.update(change)
+                result = price(data)
+                self.assertEqual(result["sky"]["estimated_usd"], D(".0002875"))
+                self.assertEqual(result["sky"]["missing"], [])
+
     def test_missing_model_rate_or_zero_baseline(self):
         self.assertIsNone(price(receipt(), {"main": RATES["main"]})["savings_pct"])
         data = receipt()

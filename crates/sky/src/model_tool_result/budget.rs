@@ -179,7 +179,14 @@ pub fn wall_seconds(value: &crate::json::JsonValue, max_bytes: usize) -> Result<
             admit_raw_len(s.len(), max_bytes)?;
             validate_number_grammar(s.as_bytes())?;
             let v: f64 = s.parse().map_err(|_| PROTOCOL_ERROR)?;
-            if v.is_finite() && v >= 0.0 {
+            // Very small negative durations round to -0.0 in f64. Distinguish
+            // them from an exact signed zero before accepting the value.
+            let negative_underflow = v == 0.0
+                && s.starts_with('-')
+                && s.bytes()
+                    .take_while(|b| !matches!(b, b'e' | b'E'))
+                    .any(|b| matches!(b, b'1'..=b'9'));
+            if v.is_finite() && v >= 0.0 && !negative_underflow {
                 Ok(())
             } else {
                 Err(PROTOCOL_ERROR)
@@ -315,6 +322,22 @@ fn compute_canonical_len(
             } else {
                 Ok(total)
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod duration_input_tests {
+    use super::*;
+    #[test]
+    fn negative_underflow_is_not_an_exact_zero_duration() {
+        let validate =
+            |s: &str| wall_seconds(&crate::json::JsonValue::Number(s.into()), HARD_MAX_BYTES);
+        for text in ["0", "-0", "-0.00E-400", "1e-400", "0.001", "1e3"] {
+            assert_eq!(validate(text), Ok(()), "{text}");
+        }
+        for text in ["-0.01", "-1e-400", "-0.00001E-999", "1e400"] {
+            assert_eq!(validate(text), Err(PROTOCOL_ERROR), "{text}");
         }
     }
 }

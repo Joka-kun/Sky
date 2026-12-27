@@ -246,12 +246,25 @@ fn resolve_log_target(target: &Path) -> Option<PathBuf> {
     None
 }
 
+// Only commit complete live lines. A new reader will retry the same byte range
+// after the writer appends the remaining bytes of a split JSON event.
+fn consume_watch_line(line: &str, bytes: usize, final_read: bool, offset: &mut u64) -> bool {
+    if !final_read && !line.ends_with('\n') {
+        return false;
+    }
+    *offset += bytes as u64;
+    true
+}
+
 /// Native `sky watch <path> [--once]` command.
 pub fn run_watch(target: &Path, once: bool) -> i32 {
     let mut active_path: Option<PathBuf> = None;
     let mut offset: u64 = 0;
 
     loop {
+        // Capture completion before reading so a result written during this
+        // pass triggers one more read, including a final line without a newline.
+        let final_read = once || target.join("RESULT.json").is_file();
         if let Some(resolved) = resolve_log_target(target) {
             let canon = fs::canonicalize(&resolved).unwrap_or(resolved);
             if active_path.as_ref() != Some(&canon) {
@@ -273,7 +286,9 @@ pub fn run_watch(target: &Path, once: bool) -> i32 {
                         match reader.read_line(&mut line) {
                             Ok(0) => break,
                             Ok(n) => {
-                                offset += n as u64;
+                                if !consume_watch_line(&line, n, final_read, &mut offset) {
+                                    break;
+                                }
                                 if let Some(formatted) = format_event_line(&line) {
                                     println!("{formatted}");
                                 }
@@ -287,7 +302,7 @@ pub fn run_watch(target: &Path, once: bool) -> i32 {
             eprintln!("No Sky log found at {}", target.display());
             return 1;
         }
-        if once || target.join("RESULT.json").is_file() {
+        if final_read {
             return 0;
         }
         std::thread::sleep(Duration::from_millis(120));
@@ -312,5 +327,33 @@ mod tests {
             d.contains("◀ turn 2 done in 3.10s [code_change, code_verify]"),
             "got: {d}"
         );
+    }
+}
+
+#[cfg(test)]
+mod watch_offset_tests {
+    use super::*;
+
+    #[test]
+    fn live_reader_retries_a_partial_event_until_complete() {
+        let partial = r#"{"event":"turn_start","turn":1}"#;
+        let mut offset = 10;
+        assert!(!consume_watch_line(
+            partial,
+            partial.len(),
+            false,
+            &mut offset
+        ));
+        assert_eq!(offset, 10);
+        assert!(consume_watch_line(
+            partial,
+            partial.len(),
+            true,
+            &mut offset
+        ));
+        assert_eq!(offset, 10 + partial.len() as u64);
+        let full = "готово\n";
+        assert!(consume_watch_line(full, full.len(), false, &mut offset));
+        assert_eq!(offset, (10 + partial.len() + full.len()) as u64);
     }
 }

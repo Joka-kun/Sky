@@ -516,62 +516,7 @@ pub(super) fn model_cli_encode_delivery(
 ) -> Result<String, &'static str> {
     const OUTPUT_LIMIT: &str = "OUTPUT_LIMIT";
 
-    let mut extras_len: usize = 0;
-
-    extras_len = extras_len
-        .checked_add(r#","model_ok":false"#.len())
-        .ok_or(OUTPUT_LIMIT)?;
-    extras_len = extras_len
-        .checked_add(r#","delivery":null"#.len())
-        .ok_or(OUTPUT_LIMIT)?;
-    extras_len = extras_len
-        .checked_add(r#","delivery_error":null"#.len())
-        .ok_or(OUTPUT_LIMIT)?;
-
-    let delivery_val_len = match &delivery {
-        Some(val) => {
-            let len = output_canonical_json_len(val, 0, max_bytes)?;
-            len.saturating_sub(4)
-        }
-        None => 0,
-    };
-    extras_len = extras_len
-        .checked_add(delivery_val_len)
-        .ok_or(OUTPUT_LIMIT)?;
-
-    let delivery_err_len = match &delivery_error {
-        Some(err_str) => {
-            let len = output_escaped_str_len(err_str, max_bytes)?;
-            len.saturating_sub(4)
-        }
-        None => 0,
-    };
-    extras_len = extras_len
-        .checked_add(delivery_err_len)
-        .ok_or(OUTPUT_LIMIT)?;
-
-    if extras_len > max_bytes {
-        return Err(OUTPUT_LIMIT);
-    }
-
-    let model_budget = max_bytes.checked_sub(extras_len).ok_or(OUTPUT_LIMIT)?;
-
-    let model_json = model_cli_encode(outcome, tools_used, terminal, model_budget)?;
-
-    let parsed = match parse_json(&model_json) {
-        Ok(JsonValue::Object(fields)) => fields,
-        _ => return Err(OUTPUT_LIMIT),
-    };
-
-    let mut model_ok = false;
-    for (k, v) in &parsed {
-        if k == "ok"
-            && let JsonValue::Bool(b) = v
-        {
-            model_ok = *b;
-        }
-    }
-
+    let model_ok = outcome.error.is_none();
     let receipt_applied = delivery
         .as_ref()
         .and_then(|d| match d {
@@ -593,6 +538,37 @@ pub(super) fn model_cli_encode_delivery(
         .unwrap_or(false);
 
     let overall_ok = model_ok && delivery_error.is_none() && receipt_applied;
+
+    // The base encoder already budgets the original boolean, now called
+    // "model_ok". The extra boolean is the final delivery status.
+    let ok_len = if overall_ok {
+        "true".len()
+    } else {
+        "false".len()
+    };
+    let delivery_len = match &delivery {
+        Some(val) => output_canonical_json_len(val, 0, max_bytes)?,
+        None => "null".len(),
+    };
+    let error_len = match &delivery_error {
+        Some(err) => output_escaped_str_len(err, max_bytes)?,
+        None => "null".len(),
+    };
+    let keys_len =
+        r#","model_ok":"#.len() + r#","delivery":"#.len() + r#","delivery_error":"#.len();
+    let extras_len = keys_len
+        .checked_add(ok_len)
+        .and_then(|n| n.checked_add(delivery_len))
+        .and_then(|n| n.checked_add(error_len))
+        .ok_or(OUTPUT_LIMIT)?;
+    let model_budget = max_bytes.checked_sub(extras_len).ok_or(OUTPUT_LIMIT)?;
+
+    let model_json = model_cli_encode(outcome, tools_used, terminal, model_budget)?;
+
+    let parsed = match parse_json(&model_json) {
+        Ok(JsonValue::Object(fields)) => fields,
+        _ => return Err(OUTPUT_LIMIT),
+    };
 
     let delivery_val = delivery.unwrap_or(JsonValue::Null);
     let delivery_err_val = delivery_error
@@ -617,4 +593,49 @@ pub(super) fn model_cli_encode_delivery(
         return Err(OUTPUT_LIMIT);
     }
     Ok(serialized)
+}
+
+#[cfg(test)]
+mod delivery_size_tests {
+    use super::*;
+    #[test]
+    fn delivery_exact_limit_includes_short_values_and_escaped_errors() {
+        let applied = JsonValue::Object(vec![
+            ("status".into(), JsonValue::String("applied".into())),
+            ("error".into(), JsonValue::Null),
+        ]);
+        for delivery in [
+            Some(applied),
+            None,
+            Some(JsonValue::Number("0".into())),
+            Some(JsonValue::String(String::new())),
+        ] {
+            for error in [None, Some("model failed")] {
+                for delivery_error in [None, Some(""), Some("a\"\nß")] {
+                    let encode = |limit| {
+                        model_cli_encode_delivery(
+                            sky::model_loop::Outcome {
+                                error: error.map(String::from),
+                                turns: Vec::new(),
+                                messages: JsonValue::Null,
+                            },
+                            0,
+                            true,
+                            delivery.clone(),
+                            delivery_error.map(String::from),
+                            limit,
+                        )
+                    };
+                    let full = encode(4096).unwrap();
+                    let n = full.len();
+                    assert_eq!(
+                        encode(n),
+                        Ok(full),
+                        "{delivery:?} {error:?} {delivery_error:?}"
+                    );
+                    assert_eq!(encode(n - 1), Err("OUTPUT_LIMIT"));
+                }
+            }
+        }
+    }
 }

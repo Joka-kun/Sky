@@ -97,22 +97,45 @@ const SNAPSHOT_REVIEW: &str = "The table query uses a lower bound at the snapsho
 // Advisory only. Look for a simple comparison with this exact integer.
 // Skip quoted text, comments and compound windows. Do not evaluate or edit SQL.
 fn suspect_lower_bound(expr: &str, cutoff: i64) -> bool {
-    if expr.contains("--")
-        || expr.contains("/*")
-        || expr
-            .split(|c: char| !c.is_alphanumeric() && c != '_')
-            .any(|w| w.eq_ignore_ascii_case("not") || w.eq_ignore_ascii_case("between"))
-    {
-        return false;
-    }
+    // Hide comments and quoted text before checking for exclusion keywords.
+    // Keep a separator so that tokens never merge across a comment.
+    let mut code = String::with_capacity(expr.len());
     let mut chars = expr.chars();
-    let mut found = false;
     while let Some(c) = chars.next() {
         match c {
+            '-' if chars.as_str().starts_with('-') => {
+                code.push(' ');
+                chars.next();
+                chars.by_ref().find(|&v| v == '\n');
+            }
+            '/' if chars.as_str().starts_with('*') => {
+                code.push(' ');
+                chars.next();
+                let mut star = false;
+                chars.by_ref().find(|&v| {
+                    let end = star && v == '/';
+                    star = v == '*';
+                    end
+                });
+            }
             '\'' | '"' | '`' | '[' => {
+                code.push('?');
                 let end = if c == '[' { ']' } else { c };
                 chars.by_ref().find(|&v| v == end);
             }
+            _ => code.push(c),
+        }
+    }
+    if code
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .any(|w| w.eq_ignore_ascii_case("not") || w.eq_ignore_ascii_case("between"))
+    {
+        return false;
+    }
+    let mut chars = code.chars();
+    let mut found = false;
+    while let Some(c) = chars.next() {
+        match c {
             '<' if chars.as_str().starts_with('>') => {
                 chars.next();
             }
@@ -581,5 +604,31 @@ mod tests {
             src
         ));
         assert!(!possible_attribution("[]", src));
+    }
+}
+
+#[cfg(test)]
+mod snapshot_bound_tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_review_skips_comments_and_quoted_text() {
+        assert!(suspect_lower_bound("-- snapshot header\nt >= 17", 17));
+        assert!(suspect_lower_bound("/* note */ t >= 17", 17));
+        assert!(suspect_lower_bound("t >= 17/* not between */", 17));
+        assert!(suspect_lower_bound(
+            "t >= /* cutoff */ 17 -- not a window",
+            17
+        ));
+        assert!(suspect_lower_bound("x = 'between' and t >= 17", 17));
+        assert!(!suspect_lower_bound("x = 'not' and t >= '17'", 17));
+        assert!(!suspect_lower_bound("t >= 1/**/7", 17));
+        assert!(suspect_lower_bound("name = '--' AND t >= 17", 17));
+        assert!(!suspect_lower_bound("id > 3 -- t >= 17", 17));
+        assert!(!suspect_lower_bound("/* t >= 17 */", 17));
+        assert!(suspect_lower_bound("status = '/*' AND t>=17", 17));
+        assert!(!suspect_lower_bound("x = 't >= 17' -- t >= 17", 17));
+        assert!(!suspect_lower_bound("t >= 17 /* note */ and t < 22", 17));
+        assert!(!suspect_lower_bound("t >= 17 and x BETWEEN 1 and 2", 17));
     }
 }
