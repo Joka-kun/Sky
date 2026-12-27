@@ -2,12 +2,14 @@
 # Sky by NEXCORE · Created by Teo
 # SPDX-License-Identifier: MPL-2.0
 """Exercise the actual installer in private profiles. No model or network."""
+import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess as sp
 import sys
 import tempfile
+import time
 
 
 def main(binary):
@@ -23,7 +25,8 @@ def main(binary):
         def cli(*args, changes=None, reject=False):
             result = sp.run(args, cwd=home, input=b"", env={**env, **(changes or {})},
                             capture_output=True, timeout=20)
-            if not reject and "install" in args and json.loads(result.stdout)["telemetry"]["enabled"] and "--telemetry" not in args:
+            if (not reject and "install" in args and json.loads(result.stdout)["telemetry"]["enabled"]
+                    and "--telemetry" not in args and "--telemetry=on" not in args):
                 assert b"--no-telemetry" in result.stderr and b"nexcoreai.ru" in result.stderr
             assert result.returncode == (2 if reject else 0), (args, result.stderr[:512])
             return json.loads(result.stderr if reject else result.stdout)
@@ -98,7 +101,35 @@ def main(binary):
         assert not cli(primary, "telemetry", "off")["enabled"]
         assert cli(binary, "uninstall", "--base", primary.parent.parent, "--yes")["ok"]
         assert not primary.exists()
+        # A recent receipt must defer the sender until the next slot. This
+        # installation has no runs to upload, even if the wait regresses.
+        waiting = install("waiting", "--telemetry=on", enabled=True)
+        prefix = waiting.parent.parent
+        key = json.loads((prefix / "telemetry.json").read_bytes())["key"]
+        period = hashlib.sha256(f"sky:usage:delivery:{key}".encode()).hexdigest()
+        receipt = {"time": int(time.time()), "period": period, "status": "sent"}
+        (prefix / "telemetry-delivery.json").write_text(json.dumps(receipt))
+        with sp.Popen([waiting, "__usage-upload", "--base", prefix],
+                      cwd=home, env=env, stdin=sp.DEVNULL) as child:
+            try:
+                time.sleep(2.5)
+                assert child.poll() is None, "sender exited during cooldown"
+                # Concurrent completions share the same wait. Neither a
+                # second waiter nor a second transmission should be started.
+                other = sp.run([waiting, "__usage-upload", "--base", prefix],
+                               cwd=home, env=env, stdin=sp.DEVNULL, timeout=5)
+                assert other.returncode == 0 and child.poll() is None
+                assert not cli(waiting, "telemetry", "off")["enabled"]
+                assert cli(waiting, "telemetry", "on")["enabled"]
+                assert json.loads((prefix / "telemetry.json").read_bytes())["key"] != key
+                assert child.wait(timeout=5) == 0
+                assert cli(waiting, "telemetry", "status")["last_delivery"] is None
+            finally:
+                if child.poll() is None:
+                    child.kill()
+        assert cli(binary, "uninstall", "--base", prefix, "--yes")["ok"]
         print(json.dumps({"installer_defaults_and_flags": True, "terminal": os.name == "posix",
+                          "cooldown_cancelled_by_opt_out": True, "coalesced": True,
                           "saved_choice": True, "opt_out_runtime": True, "uninstall": True}))
 
 

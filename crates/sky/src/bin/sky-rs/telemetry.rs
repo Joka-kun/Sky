@@ -254,6 +254,11 @@ fn store(base: &Path, enabled: bool) -> Result<(), String> {
     let digest = util::read_operator_file(&path, MAX)?.map(|(bytes, _)| sky::sha256::hex(&bytes));
     let mut settings = obj(vec![("enabled", Value::Bool(enabled))]);
     if enabled {
+        // A waiter from a previous opt-in must not suppress the first new
+        // completion. Publish a fresh, empty queue file before the new key.
+        let queue = base.join(send::QUEUE);
+        let old = util::read_operator_file(&queue, 0)?.map(|_| sky::sha256::hex(b""));
+        util::write_operator_file(&queue, b"", old.as_deref(), 0, 0o600)?;
         let mut random = [0u8; 32];
         sky::secutil::fill_random(&mut random).map_err(|_| "Cannot generate telemetry key")?;
         util::set_field(&mut settings, "key", s(sky::sha256::hex(&random)));
