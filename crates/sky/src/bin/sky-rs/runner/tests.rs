@@ -82,6 +82,21 @@ fn handoff_requires_an_acknowledged_matching_terminal_call() {
 }
 
 #[test]
+fn failure_next_step_guides_terminal_and_budget_failures_without_leaking_output() {
+    for code in [
+        "CHECK_BACKEND_FAILED",
+        sky::model_loop::NO_VERIFY_PROGRESS,
+        sky::model_loop::SESSION_TERMINAL,
+        "TURN_BUDGET_EXCEEDED",
+        "TOOL_BUDGET_EXCEEDED",
+    ] {
+        let hint = recovery_hint(code, &JsonValue::Null).unwrap_or_else(|| panic!("missing hint for {code}"));
+        assert!(!hint.trim().is_empty());
+    }
+    assert_eq!(recovery_hint("UNKNOWN_ERROR", &JsonValue::Null), None);
+}
+
+#[test]
 fn a_disappeared_configured_python_is_reported_by_path() {
     let temp = util::TempDir::new().unwrap();
     let runtime = temp.path().join("runtime");

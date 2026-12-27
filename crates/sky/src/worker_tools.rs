@@ -13,7 +13,7 @@ use crate::json::JsonValue;
 use crate::model_client::Deadline;
 use crate::sealed::PolicyRow;
 use crate::session::Session;
-use crate::tool_protocol::{error_response, ok_response};
+use crate::tool_protocol::{error_response, error_response_with_message, ok_response};
 use crate::workspace::Prepared;
 
 pub const COMMAND_DENIED: &str = "COMMAND_DENIED";
@@ -334,6 +334,23 @@ impl<'supervisor, 'roots> Tools<'supervisor, 'roots> {
             }),
             _ => false,
         };
+
+        if !is_blocked
+            && !self.prepared.authority().draft.checks.is_empty()
+            && is_task_finish_call(line)
+        {
+            let req = match self.session.gate.enter(line) {
+                Ok(r) => r,
+                Err(resp) => return resp,
+            };
+            return error_response_with_message(
+                Some(&req.id),
+                INVALID_ARGUMENTS,
+                Some(
+                    "Checks are required for this contract; fix any failures and call code_verify with complete:true instead of code_task.finish. Use action:\"request_context\" or action:\"blocked\" only if you cannot proceed.",
+                ),
+            );
+        }
 
         if is_core && !is_blocked {
             let resp = self.session.dispatch_with_read_limit(line, read_limit);
@@ -795,6 +812,21 @@ impl<'supervisor, 'roots> Tools<'supervisor, 'roots> {
     }
 }
 
+fn is_task_finish_call(line: &str) -> bool {
+    let Ok(JsonValue::Object(map)) = crate::json::parse(line) else {
+        return false;
+    };
+    let is_code_task = map
+        .iter()
+        .any(|(k, v)| k == "tool" && v.as_str() == Some("code_task"));
+    if !is_code_task {
+        return false;
+    }
+    map.iter().any(|(k, v)| {
+        k == "arguments" && v.get("action").and_then(JsonValue::as_str) == Some("finish")
+    })
+}
+
 struct NativeBackend<'supervisor, 'roots> {
     supervisor: &'supervisor mut crate::oci_probe::NativeCommandSupervisor<'roots>,
     profile: NativeProfile,
@@ -840,3 +872,90 @@ pub(crate) use protected::ProtectedNativeChecks;
 
 #[cfg(all(test, unix))]
 mod request_deadline_tests;
+
+#[cfg(test)]
+mod task_finish_guard_tests {
+    use super::*;
+    use crate::{envelope, json, sealed};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn open_tools() -> (std::path::PathBuf, Tools<'static, 'static>) {
+        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "sky-finish-guard-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let project = root.join("project");
+        std::fs::create_dir(&project).unwrap();
+        std::fs::write(project.join("value.py"), b"value = 0\n").unwrap();
+        let draft_json = r#"{
+            "schema_version":2,"task_id":"finish-guard","goal":"Set value to 7.",
+            "inputs":["value.py"],"scope":{"write":["value.py"]},"commands":[],"checks":["qa"],
+            "context":{"summary":"Offline finish guard test."},
+            "requirements":[{"source":"user","text":"Set value to 7.","checks":["qa"]}],
+            "budgets":{"model_calls":8,"tool_calls":16,"seconds":120,"context_chars":128000}
+        }"#;
+        let policy_json = r#"{
+            "read":["value.py"],"write":["value.py"],
+            "commands":[],
+            "checks":[{"id":"qa","argv":["python3","-I","-B","-c","pass"],"cwd":".","timeout":40}],
+            "budgets":{"model_calls":8,"tool_calls":16,"seconds":120,"context_chars":128000}
+        }"#;
+        let draft = sealed::parse_draft(draft_json).unwrap();
+        let policy = sealed::parse_policy(policy_json).unwrap();
+        let contract = json::stringify(&envelope::seal(&project, &draft, &policy).unwrap());
+        let prepared = Prepared::open(&project, &contract, &policy, &root.join("run")).unwrap();
+        let tools = Tools::open(prepared, &root.join("session")).unwrap();
+        (root, tools)
+    }
+
+    #[test]
+    fn task_finish_is_rejected_without_closing_session_when_checks_are_required() {
+        let (root, mut tools) = open_tools();
+        let cancel = AtomicBool::new(false);
+        let resp = tools.dispatch(
+            r#"{"id":"c1","tool":"code_task","arguments":{"action":"finish","text":"done"}}"#,
+            &cancel,
+        );
+        assert_eq!(resp.get("ok"), Some(&JsonValue::Bool(false)));
+        assert_eq!(
+            resp.get("code").and_then(JsonValue::as_str),
+            Some(INVALID_ARGUMENTS)
+        );
+        assert!(
+            !tools.is_terminal(),
+            "refusing premature code_task.finish must keep the worker session open"
+        );
+        let status = tools.dispatch(
+            r#"{"id":"c2","tool":"code_task","arguments":{"action":"status","text":"check"}}"#,
+            &cancel,
+        );
+        assert_eq!(status.get("ok"), Some(&JsonValue::Bool(true)));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn explicit_handoff_actions_still_close_the_session() {
+        for (action, expected_status) in
+            [("request_context", "needs_context"), ("blocked", "blocked")]
+        {
+            let (root, mut tools) = open_tools();
+            let cancel = AtomicBool::new(false);
+            let req = format!(
+                r#"{{"id":"c1","tool":"code_task","arguments":{{"action":"{action}","text":"missing fixture"}}}}"#
+            );
+            let resp = tools.dispatch(&req, &cancel);
+            assert_eq!(resp.get("ok"), Some(&JsonValue::Bool(true)));
+            assert_eq!(
+                resp.get("status").and_then(JsonValue::as_str),
+                Some(expected_status)
+            );
+            assert!(tools.is_terminal());
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+}

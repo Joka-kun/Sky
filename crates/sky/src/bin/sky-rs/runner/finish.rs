@@ -64,13 +64,22 @@ fn terminal_error_code(error: &str) -> Option<&str> {
     .then_some(error)
 }
 
-fn recovery_hint(code: &str, result: &JsonValue) -> Option<&'static str> {
+pub(super) fn recovery_hint(code: &str, result: &JsonValue) -> Option<&'static str> {
     let http = result
         .get("worker_telemetry")
         .and_then(|v| v.get("diagnostic"))
         .and_then(|v| v.get("http_status"))
         .and_then(JsonValue::as_u64);
     Some(match code {
+        "CHECK_BACKEND_FAILED" => {
+            "Run sky-rs doctor in the launch environment and inspect check_start, check_error and check_done in the local run events."
+        }
+        sky::model_loop::NO_VERIFY_PROGRESS => {
+            "Repeated check failure. Inspect last_failed_check and the affected inputs. Change the approach or supply missing fixtures before retrying. Keep the checks intact."
+        }
+        sky::model_loop::SESSION_TERMINAL => {
+            "Worker session ended before checks passed. Inspect evidence_directory or split the task into a smaller module scope with focused checks before retrying."
+        }
         "MODEL_AUTH_ERROR" => {
             "Check the selected provider, credential and model access in the launch environment. Run sky-rs doctor before retrying. Keep keys private."
         }
@@ -441,22 +450,6 @@ impl Run<'_> {
             util::set_field(&mut result, "error_code", s(code));
             if let Some(hint) = recovery_hint(code, &result) {
                 util::set_field(&mut result, "next_step", s(hint));
-            } else if code == "CHECK_BACKEND_FAILED" {
-                util::set_field(
-                    &mut result,
-                    "next_step",
-                    s(
-                        "Run sky-rs doctor in the launch environment and inspect check_start, check_error and check_done in the local run events.",
-                    ),
-                );
-            } else if code == sky::model_loop::NO_VERIFY_PROGRESS {
-                util::set_field(
-                    &mut result,
-                    "next_step",
-                    s(
-                        "Repeated check failure. Inspect last_failed_check and the affected inputs. Change the approach or supply missing fixtures before retrying. Keep the checks intact.",
-                    ),
-                );
             }
         }
         if let Some(value) = &accepted {
