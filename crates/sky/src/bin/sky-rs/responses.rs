@@ -780,6 +780,10 @@ impl Conversation {
                     ),
                     ("input_tokens", number(usage.input)),
                     ("cached_input_tokens", number(usage.cached)),
+                    (
+                        "inconsistent_cache",
+                        JsonValue::Bool(usage.inconsistent_cache),
+                    ),
                     ("cache_write_tokens", number(usage.writes)),
                     ("cache_write_30m_tokens", number(usage.writes_30m)),
                     ("cache_write_12h_tokens", number(usage.writes_12h)),

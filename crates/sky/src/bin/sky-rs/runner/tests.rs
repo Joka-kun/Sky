@@ -6,6 +6,17 @@ use super::*;
 use super::{acceptance::*, finish::*, inputs::*, preflight::*, process::*, usage::*};
 
 #[test]
+fn failed_responses_retain_inconsistent_cache_evidence_once() {
+    let temp = util::TempDir::new().unwrap();
+    let row = r#"{"event":"responses_usage","request":1,"status":502,"input_tokens":100,"output_tokens":5,"cached_input_tokens":null,"inconsistent_cache":true,"usage_evidence":"reported"}"#;
+    fs::write(temp.path().join("events.jsonl"), format!("{row}\n{row}\n")).unwrap();
+    let recovered = run_usage(temp.path(), &JsonValue::Null, 1);
+    assert_eq!(recovered.get("inconsistent_cache_attempts"), Some(&n(1)));
+    assert_eq!(recovered.get("input_tokens"), Some(&n(100)));
+    assert_eq!(recovered.get("cached_input_tokens"), Some(&JsonValue::Null));
+}
+
+#[test]
 fn missing_final_json_recovers_receipts_once_and_keeps_unfinished_usage_unknown() {
     let temp = util::TempDir::new().unwrap();
     let log = temp.path().join("events.jsonl");

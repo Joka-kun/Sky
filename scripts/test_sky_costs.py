@@ -33,6 +33,22 @@ def price(data, rates=RATES):
 
 
 class Prices(unittest.TestCase):
+    def test_paired_estimate_markers_override_implicit_or_explicit_reported_usage(self):
+        for label in (None, "reported"):
+            for marker in (dict(estimated=True), dict(estimated_attempts=1)):
+                with self.subTest(label=label, marker=marker):
+                    pair = native_pair(receipt())
+                    worker = pair["sky"]["usage"][1]
+                    if label is None:
+                        worker.pop("usage_evidence")
+                    worker.update(estimated=False, estimated_attempts=0)
+                    self.assertIsNotNone(price({"pairs": [pair]})["saved_usd"])
+                    worker.update(marker)
+                    result = price({"pairs": [pair]})
+                    self.assertIsNone(result["saved_usd"])
+                    self.assertIsNone(result["sky"]["estimated_usd"])
+                    self.assertTrue(result["sky"]["missing"])
+
     def test_native_inclusive_input_and_reasoning(self):
         result = price(receipt())
         self.assertEqual(result["solo"]["estimated_usd"], D(".000896"))

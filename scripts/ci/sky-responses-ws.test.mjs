@@ -27,6 +27,22 @@ test("continues only an exact completed history with the same model-facing setti
   assert.equal(s.prepare({...body,input:[user,output,next]}).reuse,false);
 });
 
+test("never continue a reply with an unfinished function call even when replay omits its status",()=>{
+  const call = {type:"function_call",name:"policy",call_id:"t",arguments:"{}"};
+  const result = {type:"function_call_output",call_id:"t",output:"OK"};
+  for (const status of ["incomplete","failed","in_progress",null,"completed",undefined]) {
+    const s = new Continuation();
+    const item = status === undefined ? call : {...call,status};
+    s.complete(s.prepare(body),{...reply,output:[output,item]});
+    const input = [user,output,call,result];
+    const request = s.prepare({...body,input});
+    const complete = status === undefined || status === "completed";
+    assert.equal(request.reuse,complete);
+    assert.deepEqual(request.frame.input,complete ? [result] : input);
+    assert.equal(request.frame.previous_response_id,complete ? reply.id : undefined);
+  }
+});
+
 async function listen(server) {
   server.listen(0,"127.0.0.1");
   await once(server,"listening");
@@ -178,7 +194,7 @@ test("changes turn headers on reuse and distinguishes caller and server JSON err
   try {
     const url = await listen(local);
     const send = (headers, text = JSON.stringify(body)) => fetch(url+"/responses", {
-      method:"POST", headers:{authorization:"Bearer fixture",...headers}, body:text,
+      method:"POST", headers:{authorization:"Bearer fixture",...headers}, body:text, signal:AbortSignal.timeout(3000),
     });
     for (const turn of ["first","second",undefined]) {
       const response = await send(turn ? {"x-codex-turn-metadata":turn} : {});
@@ -195,6 +211,11 @@ test("changes turn headers on reuse and distinguishes caller and server JSON err
     assert.equal(server.status, 502);
     assert.equal((await server.json()).error.code, "upstream_invalid_json");
     assert.equal(seen.length, 4);
+    // The upstream socket stays open after cancellation. SSE must still end.
+    frame = JSON.stringify({type:"response.cancelled",response:{status:"cancelled"}});
+    const cancelled = await send({});
+    assert.equal(cancelled.status, 200);
+    assert.equal(await cancelled.text(), "event: response.cancelled\ndata: "+frame+"\n\n");
   } finally { await stop(local); globalThis.WebSocket = original; }
 });
 

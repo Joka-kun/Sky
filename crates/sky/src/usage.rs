@@ -34,17 +34,29 @@ impl Counts {
                 .find_map(|name| raw.get(name)?.get(key)?.as_u64())
         };
         let input = count("prompt_tokens").or_else(|| count("input_tokens"));
-        let cached = detail(
-            "prompt_tokens_details",
-            "input_tokens_details",
-            "cached_tokens",
-        )
-        .or_else(|| count("prompt_cache_hit_tokens"))
-        .or_else(|| count("cached_input_tokens"))
-        .or_else(|| count("cached_tokens"));
-        // These aliases report cache hits included in the prompt total.
-        // Separate cache reads (e.g. cache_read_input_tokens) are not aliases.
-        let inconsistent_cache = cached.zip(input).is_some_and(|(hits, total)| hits > total);
+        let hits = [
+            detail(
+                "prompt_tokens_details",
+                "input_tokens_details",
+                "cached_tokens",
+            ),
+            count("prompt_cache_hit_tokens"),
+            count("cached_input_tokens"),
+            count("cached_tokens"),
+        ];
+        let cached = hits.iter().copied().flatten().next();
+        let misses = count("prompt_cache_miss_tokens");
+        // These aliases report hits within the prompt total. Separate cache
+        // reads (e.g. cache_read_input_tokens) are not aliases. Without a
+        // total keep the existing precedence and never infer missing hits.
+        let inconsistent_cache = input.is_some_and(|total| {
+            hits.iter()
+                .flatten()
+                .any(|&v| v > total || Some(v) != cached)
+                || misses.is_some_and(|m| {
+                    m > total || cached.is_some_and(|c| total.checked_sub(m) != Some(c))
+                })
+        });
         let cached = cached.filter(|_| !inconsistent_cache);
         let writes_by_ttl = |key| {
             ["input_tokens_details", "prompt_tokens_details"]
@@ -69,7 +81,8 @@ impl Counts {
             cached,
             inconsistent_cache,
             output: count("completion_tokens").or_else(|| count("output_tokens")),
-            uncached: count("prompt_cache_miss_tokens")
+            uncached: misses
+                .filter(|_| !inconsistent_cache)
                 .or_else(|| input.zip(cached).and_then(|(i, c)| i.checked_sub(c))),
             reasoning: detail(
                 "completion_tokens_details",
@@ -111,6 +124,33 @@ impl Counts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inconsistent_prompt_partitions_do_not_supply_billable_cache_counts() {
+        for extra in [
+            r#""prompt_cache_miss_tokens":90"#,
+            r#""prompt_cache_miss_tokens":69"#,
+            r#""prompt_cache_miss_tokens":18446744073709551615"#,
+            r#""prompt_tokens_details":{"cached_tokens":25}"#,
+            r#""cached_input_tokens":130"#,
+        ] {
+            let raw = crate::json::parse(&format!(
+                r#"{{"prompt_tokens":100,"prompt_cache_hit_tokens":30,{extra}}}"#
+            ))
+            .unwrap();
+            let counts = Counts::from_provider(&raw);
+            assert!(counts.inconsistent_cache, "{extra}");
+            assert_eq!(counts.input, Some(100));
+            assert_eq!((counts.cached, counts.uncached), (None, None));
+        }
+        let raw = crate::json::parse(r#"{"prompt_tokens":100,"prompt_cache_hit_tokens":30,"prompt_cache_miss_tokens":70,"cached_input_tokens":30,"cache_read_input_tokens":900}"#).unwrap();
+        let counts = Counts::from_provider(&raw);
+        assert!(!counts.inconsistent_cache);
+        assert_eq!((counts.cached, counts.uncached), (Some(30), Some(70)));
+        let misses =
+            crate::json::parse(r#"{"prompt_tokens":10,"prompt_cache_miss_tokens":20}"#).unwrap();
+        assert!(Counts::from_provider(&misses).inconsistent_cache);
+    }
 
     #[test]
     fn accepts_top_level_counts_and_prefers_nested_reasoning() {

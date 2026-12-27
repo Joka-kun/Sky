@@ -32,7 +32,8 @@ fn stable_output(text: &str) -> Cow<'_, str> {
     for part in parts {
         stable.push_str(&prefix);
         let rest = part.trim_start_matches(|c: char| c.is_ascii_digit());
-        if rest.len() < part.len() && rest.starts_with('/') {
+        // The check may print the working directory itself (e.g. pwd).
+        if rest.len() < part.len() && (rest.is_empty() || rest.starts_with(['/', '\r', '\n'])) {
             stable.push('#');
             stable.push_str(rest);
         } else {
@@ -274,6 +275,17 @@ mod tests {
                 std::process::id()
             )
         };
+        let cwd = |n: u32| format!("/project/scratch/.check-{}-{n}", std::process::id());
+        for end in ["", "\n", "\r\n", "\r"] {
+            assert_eq!(
+                stable_output(&format!("{}{end}", cwd(1))),
+                stable_output(&format!("{}{end}", cwd(12)))
+            );
+        }
+        assert_ne!(
+            stable_output(&format!("{}.txt", cwd(1))),
+            stable_output(&format!("{}.txt", cwd(12)))
+        );
         let first = path(1, "check.py", 9);
         assert_eq!(
             stable_output(&first),

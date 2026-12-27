@@ -68,7 +68,9 @@ export class Continuation {
   }
   complete(request, response) {
     if (response?.status === "completed" && typeof response.id === "string" && response.id &&
-        Array.isArray(response.output) && response.output.length) {
+        Array.isArray(response.output) && response.output.length &&
+        !response.output.some(item => item?.type === "function_call" &&
+          Object.hasOwn(item, "status") && item.status !== "completed")) {
       this.previous = { id: response.id, contract: request.key, heads: request.heads,
         outputs: response.output.map(item => ({ exact: signature(item), tool: toolProjection(item) })) };
     }
@@ -143,7 +145,7 @@ class Upstream {
             if (!res.headersSent) res.writeHead(200,{"content-type":"text/event-stream","cache-control":"no-store"});
             res.write("event: "+event.type+"\ndata: "+compactArguments(text)+"\n\n");
             if (event.type === "response.completed") { this.history.complete(request,event.response);resolve(); }
-            else if (["response.failed","response.incomplete","error"].includes(event.type)) reject(Error("ws_response_failed"));
+            else if (["response.failed","response.incomplete","response.cancelled","error"].includes(event.type)) reject(Error("ws_response_failed"));
           } catch (e) {reject(e);}
         };
         try {this.socket.send(JSON.stringify(request.frame));} catch (e) {reject(e);}

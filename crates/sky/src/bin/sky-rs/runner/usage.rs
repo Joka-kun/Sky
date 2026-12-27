@@ -291,7 +291,11 @@ pub(super) fn worker_usage(response: &JsonValue, observed_attempts: u64) -> Json
                 continue;
             };
             let normalized = sky::usage::Counts::from_provider(usage);
-            inconsistent_cache += u64::from(normalized.inconsistent_cache);
+            // The Responses event already omitted an invalid hit count.
+            // Retain its reason when recovering a failed turn from the log.
+            let invalid = normalized.inconsistent_cache
+                || usage.get("inconsistent_cache").and_then(JsonValue::as_bool) == Some(true);
+            inconsistent_cache += u64::from(invalid);
             match normalized.evidence() {
                 "estimated" => estimated += 1,
                 "reported" => reported += 1,
