@@ -926,9 +926,9 @@ impl Conversation {
                             .or_else(|| msg.get("code").and_then(JsonValue::as_str));
                         return Err(match code {
                             Some("model_cooldown") if self.loopback_responses => 429,
-                            Some("subscription_sharing_usage_limit_exceeded") => 429,
-                            Some("subscription_sharing_usage_unavailable") => 403,
-                            _ => 502,
+                            _ => code
+                                .and_then(sky::stream_turn::provider_error_status)
+                                .unwrap_or(502),
                         });
                     }
                     _ => {
@@ -1768,6 +1768,16 @@ mod audit_request_tests {
             (String::new(), 502),
             (sse(incomplete), 502),
             (sse(failure), 429),
+            (
+                sse("data: {\"type\":\"error\",\"code\":\"invalid_api_key\"}\n\n"),
+                401,
+            ),
+            (
+                sse(
+                    "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"rate_limit_exceeded\"}}}\n\n",
+                ),
+                429,
+            ),
         ] {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let url = super::super::net::parse_url(&format!(
@@ -1831,7 +1841,7 @@ mod audit_request_tests {
             assert!(!log.contains(secret));
         }
         let rows: Vec<_> = log.lines().map(parse).collect();
-        assert_eq!(rows.len(), 14);
+        assert_eq!(rows.len(), 18);
         assert_eq!(rows[0].get("previous_input_items"), Some(&JsonValue::Null));
         assert_eq!(
             rows[2].get("matching_input_items").unwrap().as_u64(),

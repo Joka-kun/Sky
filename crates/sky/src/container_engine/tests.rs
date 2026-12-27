@@ -380,3 +380,27 @@ fn test_exact_tmpfs_matches() {
     assert!(!exact_tmpfs_matches(Some(&shrunk), None));
     assert!(!exact_tmpfs_matches(Some(&J::Object(vec![])), None));
 }
+
+#[test]
+fn image_lookup_does_not_infer_absence_from_an_engine_failure() {
+    for message in [
+        "error during connect: open //./pipe/dockerDesktopLinuxEngine: private",
+        "Cannot connect to the Docker daemon at unix:///private",
+        "Cannot connect to Podman: private",
+    ] {
+        assert_eq!(
+            image_inspection_failure(message.as_bytes()),
+            "Cannot connect to the configured OCI engine"
+        );
+    }
+    assert_eq!(
+        image_inspection_failure(b"Error response from daemon: No such image: private"),
+        "Image not installed"
+    );
+    for message in ["", "Permission denied: private"] {
+        assert_eq!(
+            image_inspection_failure(message.as_bytes()),
+            "Cannot inspect the OCI image"
+        );
+    }
+}

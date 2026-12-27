@@ -327,6 +327,23 @@ fn args(a: &[&str]) -> Vec<String> {
     a.iter().map(|s| (*s).to_owned()).collect()
 }
 
+// A stopped Docker Desktop daemon and an absent image can have the same
+// exit status. Never return engine stderr (it may contain private paths).
+pub fn image_inspection_failure(stderr: &[u8]) -> &'static str {
+    let text = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    if text.contains("cannot connect to the docker daemon")
+        || text.contains("error during connect")
+        || text.contains("failed to connect to the docker api")
+        || text.contains("cannot connect to podman")
+    {
+        "Cannot connect to the configured OCI engine"
+    } else if text.contains("no such image:") || text.contains("image not known") {
+        "Image not installed"
+    } else {
+        "Cannot inspect the OCI image"
+    }
+}
+
 pub fn provision(
     kind: &str,
     binary: &Path,
@@ -372,7 +389,7 @@ pub fn provision(
         &cancel,
     )?;
     if !inspected.status.success() {
-        return Err("Pinned image not installed".into());
+        return Err(image_inspection_failure(&inspected.err).into());
     }
     let text = std::str::from_utf8(&inspected.out).map_err(|_| "Invalid image inspection")?;
     let rows: crate::json::JsonValue =
@@ -1145,7 +1162,7 @@ fn execute_profile_mode(
             cancel,
         )?;
         if !inspected.status.success() {
-            return Err("Pinned image not installed".into());
+            return Err(image_inspection_failure(&inspected.err).into());
         }
         let text = std::str::from_utf8(&inspected.out).map_err(|_| "Invalid image inspection")?;
         let rows: crate::json::JsonValue =

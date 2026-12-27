@@ -37,7 +37,7 @@ pub(crate) fn advertise(function: &mut J) {
     }
     properties.push(("complete".into(), J::Object(vec![
         ("type".into(), J::String("boolean".into())),
-        ("description".into(), J::String("Set true only on the LAST call when this mutation fulfills all task requirements. Runs all selected checks after the mutation; completes only if every call and check succeeds. Omit or false for intermediate work.".into())),
+        ("description".into(), J::String("Set true only on the LAST call when this mutation fulfills all task requirements. The mutation and verification cost two tool calls. Runs all selected checks and completes only if every call and check succeeds. Omit or false for intermediate work.".into())),
     ])));
 }
 

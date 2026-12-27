@@ -15,6 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const DAY_MS: u64 = 86_400_000;
 const LIMIT: u64 = 1_000_000;
 const LOG_LIMIT: usize = 100;
+pub(super) const MAX_UPLOAD_BYTES: usize = 32_768;
 const ERRORS: &[&str] = &[
     "CANDIDATE_INVALIDATED",
     "CHECK_BACKEND_FAILED",
@@ -120,7 +121,7 @@ fn version(result: &Value) -> &str {
         .unwrap_or("other")
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Daily {
     done: u64,
     failed: u64,
@@ -469,18 +470,37 @@ fn summarize_period(
     if skipped != 0 && secret.is_none() {
         eprintln!("Skipped {skipped} unfinished, undated or invalid run entries.");
     }
+    let report = |groups: BTreeMap<_, Daily>| {
+        let rows = groups
+            .into_iter()
+            .map(|((day, v), daily)| daily.json(day, v))
+            .collect();
+        document(days, today, rows)
+    };
+    // A replacement summary must retain every counter. Only the optional
+    // journal can shrink. Measure the same compact JSON used by the sender.
+    let mut remaining = if secret.is_some() {
+        let bytes = sky::json::stringify(&report(groups.clone())).len();
+        Some(
+            MAX_UPLOAD_BYTES
+                .checked_sub(bytes)
+                .ok_or("Telemetry totals exceed the upload limit")?,
+        )
+    } else {
+        None
+    };
     for (key, event) in recent.into_values().rev() {
-        groups
-            .get_mut(&key)
-            .expect("recorded group")
-            .logs
-            .push(event);
+        let logs = &mut groups.get_mut(&key).expect("recorded group").logs;
+        if let Some(room) = &mut remaining {
+            let bytes = sky::json::stringify(&event).len() + usize::from(!logs.is_empty());
+            if bytes > *room {
+                break;
+            }
+            *room -= bytes;
+        }
+        logs.push(event);
     }
-    let rows = groups
-        .into_iter()
-        .map(|((day, v), daily)| daily.json(day, v))
-        .collect();
-    Ok(document(days, today, rows))
+    Ok(report(groups))
 }
 
 fn document(days: u64, today: u64, rows: Vec<Value>) -> Value {
@@ -675,6 +695,69 @@ mod tests {
             number(row.get("errors").unwrap(), "INCOMPLETE_SUBMISSION"),
             Some(1)
         );
+    }
+
+    #[test]
+    fn upload_keeps_all_totals_and_the_newest_events_that_fit() {
+        let temp = TempDir::new().unwrap();
+        let runs = temp.path();
+        let key = "a".repeat(64);
+        let write = |id: u64, release: u64| {
+            let path = write_run(runs, id, id, "DONE");
+            let ticket = crate::telemetry::ticket(&key, &format!("run-{id:032x}"));
+            let event = obj(vec![
+                ("event", s("run_start")),
+                ("ts_ms", n(id)),
+                ("usage_ticket", s(&ticket)),
+            ]);
+            fs::write(path.join("events.jsonl"), stringify(&event) + "\n").unwrap();
+            let receipt = path.join("RESULT.json");
+            let mut result = parse_control(&fs::read_to_string(&receipt).unwrap()).unwrap();
+            crate::util::set_field(
+                &mut result,
+                "version",
+                s(format!("0.1.0-beta.5.0.{release}")),
+            );
+            crate::util::set_field(&mut result, "seconds", n(id));
+            fs::write(receipt, stringify(&result)).unwrap();
+        };
+        // Interleave versions so bucket iteration cannot determine recency.
+        for id in 1..=100 {
+            write(id, id % 93);
+        }
+        let upload = || summarize_period(runs, 30, 1000, true, Some(&key));
+        let local = summarize(runs, 30, 1000, true).unwrap();
+        let report = upload().unwrap();
+        assert!(stringify(&local).len() > 32_768);
+        assert!(
+            stringify(&report).len() <= 32_768,
+            "body size {}",
+            stringify(&report).len()
+        );
+        let mut kept = Vec::new();
+        let rows = report.get("buckets").unwrap().as_array().unwrap();
+        assert_eq!(rows.len(), 93);
+        for (row, full) in rows
+            .iter()
+            .zip(local.get("buckets").unwrap().as_array().unwrap())
+        {
+            let mut copy = row.clone();
+            crate::util::set_field(&mut copy, "logs", full.get("logs").unwrap().clone());
+            assert_eq!(&copy, full);
+            for event in row.get("logs").unwrap().as_array().unwrap() {
+                kept.push(number(event, "ms").unwrap() / 1000);
+            }
+        }
+        kept.sort_unstable();
+        assert!((1..100).contains(&kept.len()));
+        assert_eq!(kept, (101 - kept.len() as u64..=100).collect::<Vec<_>>());
+
+        // Never replace a complete rolling summary with partial totals.
+        for id in 101..=127 {
+            write(id, id - 8);
+        }
+        assert!(upload().is_err());
+        assert!(summarize(runs, 30, 1000, true).is_ok());
     }
 
     #[test]

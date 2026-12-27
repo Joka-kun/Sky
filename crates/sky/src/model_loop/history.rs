@@ -358,39 +358,37 @@ pub(super) fn append_feedback_tracked(
     feedback: JsonValue,
     budget: usize,
 ) -> Result<(), &'static str> {
-    let (base_len, base_count) = if matches!(committed, JsonValue::Array(_)) {
-        let cache = ensure_len_cache(committed, notices)?;
-        if cache.canonical_len > budget {
-            return Err(CONTEXT_LIMIT);
+    if !matches!(committed, JsonValue::Array(_)) {
+        return Err(PROTOCOL_ERROR);
+    }
+    let length = |history: &JsonValue, notices: &mut BudgetNotices| {
+        let cache = ensure_len_cache(history, notices)?;
+        let mut used = cache.canonical_len;
+        let additions = partial.iter().chain(std::iter::once(&feedback));
+        for (count, message) in (cache.msg_count..).zip(additions) {
+            let needed = canonical_json_len(message, 1, budget)?;
+            used = used
+                .checked_add(usize::from(count > 0))
+                .and_then(|n| n.checked_add(needed))
+                .filter(|&n| n <= budget)
+                .ok_or(CONTEXT_LIMIT)?;
         }
-        (cache.canonical_len, cache.msg_count)
-    } else {
-        let base_len = canonical_json_len(committed, 0, budget)?;
-        (base_len, 0)
+        Ok(used)
     };
-
-    let (used, count) = if let Some(p) = &partial
-        && matches!(committed, JsonValue::Array(_))
-    {
-        let partial_len = canonical_json_len(p, 0, budget)?;
-        let comma = usize::from(base_count > 0);
-        let combined = base_len
-            .checked_add(comma)
-            .and_then(|l| l.checked_add(partial_len))
-            .filter(|&l| l <= budget)
-            .ok_or(CONTEXT_LIMIT)?;
-        (combined, base_count + 1)
-    } else {
-        (base_len, base_count)
+    let final_len = match length(committed, notices) {
+        Ok(len) => len,
+        Err(CONTEXT_LIMIT) => {
+            return notices.without_reminders(committed, |history| {
+                let JsonValue::Array(items) = history else {
+                    return Err(PROTOCOL_ERROR);
+                };
+                items.extend(partial);
+                items.push(feedback);
+                canonical_json_len(history, 0, budget).map(|_| ())
+            });
+        }
+        Err(error) => return Err(error),
     };
-
-    let needed = canonical_json_len(&feedback, 0, budget)?;
-    let final_len = used
-        .checked_add(usize::from(count > 0))
-        .and_then(|n| n.checked_add(needed))
-        .filter(|&n| n <= budget)
-        .ok_or(CONTEXT_LIMIT)?;
-
     let JsonValue::Array(messages) = committed else {
         return Err(PROTOCOL_ERROR);
     };
@@ -429,6 +427,31 @@ pub(super) struct BudgetNotices {
 impl BudgetNotices {
     pub(super) fn indices(&self) -> &[usize] {
         &self.indices
+    }
+
+    // Only on overflow, stage a copy without our own reminders. Keep
+    // identically worded user input and roll back on a second failure.
+    pub(super) fn without_reminders(
+        &mut self,
+        history: &mut JsonValue,
+        retry: impl FnOnce(&mut JsonValue) -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
+        if self.indices.is_empty() {
+            return Err(CONTEXT_LIMIT);
+        }
+        let mut items = history.as_array().ok_or(PROTOCOL_ERROR)?.clone();
+        for &index in self.indices.iter().rev() {
+            if index >= items.len() {
+                return Err(PROTOCOL_ERROR);
+            }
+            items.remove(index);
+        }
+        let mut staged = JsonValue::Array(items);
+        retry(&mut staged)?;
+        *history = staged;
+        self.indices.clear();
+        self.invalidate_cache();
+        Ok(())
     }
 
     pub(super) fn invalidate_cache(&mut self) {

@@ -575,6 +575,20 @@ fn terminal_result_has_python_summary_shape_without_final_in_summary_mode() {
 }
 
 #[test]
+fn failure_summary_omits_unrelated_or_invalid_http_status() {
+    for detail in [
+        r#"{"error_code":"TOOL_FAILED","worker_telemetry":{"diagnostic":{"http_status":502}}}"#,
+        r#"{"error_code":"MODEL_PROVIDER_UNAVAILABLE","worker_telemetry":{"diagnostic":{"http_status":600}}}"#,
+        r#"{"error_code":"MODEL_PROVIDER_UNAVAILABLE","worker_telemetry":{"diagnostic":{"http_status":"private"}}}"#,
+    ] {
+        let mut fields = vec![];
+        append_failure_summary(&mut fields, &parse_json(detail).unwrap());
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0].0, "error_code");
+    }
+}
+
+#[test]
 fn parent_status_and_result_project_only_terminal_check_evidence() {
     let folder = temp_dir("terminal-check");
     let installation = folder.parent().unwrap().to_str().unwrap();
@@ -588,6 +602,10 @@ fn parent_status_and_result_project_only_terminal_check_evidence() {
         worker_owned: false,
     };
     for (detail, expected) in [
+        (
+            r#"{"error_code":"MODEL_PROVIDER_UNAVAILABLE","worker_telemetry":{"diagnostic":{"http_status":504}}}"#,
+            r#"{"error_code":"MODEL_PROVIDER_UNAVAILABLE","http_status":504}"#,
+        ),
         (
             r#"{"status":"NEEDS_CONTEXT","error":"NEEDS_CONTEXT","handoff_text":"Which price?"}"#,
             r#"{"status":"NEEDS_CONTEXT","error":"NEEDS_CONTEXT","handoff_text":"Which price?"}"#,

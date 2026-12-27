@@ -106,6 +106,53 @@ fn a_disappeared_configured_python_is_reported_by_path() {
     );
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn native_python_probe_checks_the_configured_path_before_resolving_symlinks() {
+    let temp = util::TempDir::new().unwrap();
+    let bin = temp.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let python = bin.join("python3");
+    std::os::unix::fs::symlink("/usr/bin/true", &python).unwrap();
+    let rows = [sky::sealed::PolicyRow {
+        id: "check".into(),
+        cwd: ".".into(),
+        timeout: 1,
+        argv: vec!["python3".into()],
+    }];
+    let unavailable = || {
+        sky::command_spec::missing_check_executable(&rows, Some(&python))
+            .unwrap()
+            .is_some()
+    };
+    assert!(!unavailable());
+    fs::write(temp.path().join("pyvenv.cfg"), b"").unwrap();
+    assert!(unavailable());
+}
+
+#[test]
+fn stale_python_does_not_block_unrelated_checks() {
+    let temp = util::TempDir::new().unwrap();
+    let runtime = temp.path().join("runtime");
+    fs::create_dir(&runtime).unwrap();
+    fs::write(
+        runtime.join("python.path"),
+        temp.path().join("missing-python").to_str().unwrap(),
+    )
+    .unwrap();
+    let mut checks = vec![
+        vec![
+            "sky-file-check".into(),
+            "markdown".into(),
+            "report.md".into(),
+        ],
+        vec!["test".into(), "-s".into(), "python3".into()],
+    ];
+    assert_eq!(python_for_checks(temp.path(), &checks), Ok(None));
+    checks.push(vec!["python3".into(), "-B".into(), "validate.py".into()]);
+    assert!(python_for_checks(temp.path(), &checks).is_err());
+}
+
 #[test]
 fn host_checks_require_python_shape() {
     let ok = vec![
@@ -565,10 +612,35 @@ fn worker_usage_counts_route_attempts_and_omits_unmeasured_known_tokens() {
 }
 
 #[test]
+fn protocol_diagnostic_keeps_utf8_code_without_accepting_arbitrary_digits() {
+    let temp = super::util::TempDir::new().unwrap();
+    let path = temp.path().join("worker.stderr");
+    for reason in ["INVALID_UTF8", "CANARY_1234", "raw upstream text"] {
+        fs::write(
+            &path,
+            format!(
+                r#"{{"event":"model_protocol_failure","stage":"sse_decode","reason":"{reason}"}}"#
+            ),
+        )
+        .unwrap();
+        let (_, telemetry) = worker_observations(&path, Some("PROTOCOL_ERROR"), |_| {});
+        let observed = telemetry
+            .get("diagnostic")
+            .and_then(|d| d.get("reason"))
+            .and_then(JsonValue::as_str);
+        assert_eq!(observed, (reason == "INVALID_UTF8").then_some(reason));
+    }
+}
+
+#[test]
 fn http_diagnostic_records_only_valid_numeric_status() {
     let temp = super::util::TempDir::new().unwrap();
     let path = temp.path().join("worker.stderr");
     for (status, error) in [
+        (401, "MODEL_AUTH_ERROR"),
+        (429, "MODEL_RATE_LIMITED"),
+        (502, "MODEL_PROVIDER_UNAVAILABLE"),
+        (504, "MODEL_PROVIDER_UNAVAILABLE"),
         (404, "MODEL_HTTP_ERROR"),
         (413, "MODEL_HTTP_ERROR"),
         (422, "MODEL_HTTP_ERROR"),

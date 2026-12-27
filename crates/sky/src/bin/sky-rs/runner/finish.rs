@@ -64,6 +64,44 @@ fn terminal_error_code(error: &str) -> Option<&str> {
     .then_some(error)
 }
 
+fn recovery_hint(code: &str, result: &JsonValue) -> Option<&'static str> {
+    let http = result
+        .get("worker_telemetry")
+        .and_then(|v| v.get("diagnostic"))
+        .and_then(|v| v.get("http_status"))
+        .and_then(JsonValue::as_u64);
+    Some(match code {
+        "MODEL_AUTH_ERROR" => {
+            "Check the selected provider, credential and model access in the launch environment. Run sky-rs doctor before retrying. Keep keys private."
+        }
+        "MODEL_RATE_LIMITED" => {
+            "Check provider quota and rate limits. Wait for the provider's retry window before starting another run."
+        }
+        "MODEL_PROVIDER_UNAVAILABLE" if http == Some(504) => {
+            "Gateway timeout. Check upstream latency and request status before retrying. The provider may already have processed the request."
+        }
+        "MODEL_PROVIDER_UNAVAILABLE" if http == Some(502) => {
+            "Bad gateway or invalid upstream response. Check the endpoint, provider health and request status before retrying."
+        }
+        "MODEL_PROVIDER_UNAVAILABLE" => {
+            "Check provider availability and request status before retrying."
+        }
+        "PROTOCOL_ERROR" => {
+            "Inspect the local diagnostic stage and reason. Check that the selected API mode matches the endpoint and the stream completed."
+        }
+        "CONTEXT_LIMIT" => {
+            "Reduce the input scope and use targeted reads. Keep required check inputs and verification intact."
+        }
+        "TURN_BUDGET_EXCEEDED" | "TOOL_BUDGET_EXCEEDED" => {
+            "Inspect the last tool results and any failed check. Split the work into smaller verified changes and reserve a final call for code_verify with complete:true."
+        }
+        "TOOL_FAILED" => {
+            "Inspect the last failed tool and its arguments in the local run. Check declared paths and required inputs before retrying."
+        }
+        _ => return None,
+    })
+}
+
 pub(super) fn terminal_failure_result(
     run: &Path,
     config: &config::ConfigFile,
@@ -349,11 +387,15 @@ impl Run<'_> {
                 .and_then(|message| terminal_error_code(message.split(':').next()?))
         }) {
             util::set_field(&mut result, "error_code", s(code));
-            if code == "CHECK_BACKEND_FAILED" {
+            if let Some(hint) = recovery_hint(code, &result) {
+                util::set_field(&mut result, "next_step", s(hint));
+            } else if code == "CHECK_BACKEND_FAILED" {
                 util::set_field(
                     &mut result,
                     "next_step",
-                    s("Run sky doctor and inspect check_start/check_done in the run events."),
+                    s(
+                        "Run sky-rs doctor in the launch environment and inspect check_start, check_error and check_done in the local run events.",
+                    ),
                 );
             } else if code == sky::model_loop::NO_VERIFY_PROGRESS {
                 util::set_field(

@@ -4,13 +4,6 @@
 
 use super::*;
 
-fn valid_protocol_reason(reason: &str) -> bool {
-    (1..=64).contains(&reason.len())
-        && reason
-            .bytes()
-            .all(|byte| byte == b'_' || byte.is_ascii_uppercase())
-}
-
 pub(super) fn worker_observations(
     stderr: &Path,
     error: Option<&str>,
@@ -134,7 +127,7 @@ pub(super) fn worker_observations(
                 && let Some(reason) = event
                     .get("reason")
                     .and_then(JsonValue::as_str)
-                    .filter(|reason| valid_protocol_reason(reason))
+                    .filter(|reason| sky::model_client::valid_protocol_reason(reason))
             {
                 diagnostic = Some(obj(vec![
                     ("stage", s(stage.unwrap_or_default())),

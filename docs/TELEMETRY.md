@@ -37,6 +37,8 @@ Reports exclude prompts, code, responses, file paths, project and user names, mo
 
 After eligible CLI or MCP tasks, a [background process](../crates/sky/src/bin/sky-rs/telemetry/send.rs) can send a rolling 30-day summary to `https://nexcoreai.ru/sky/v1/summary` in Russia. It batches completions, limits each payload to 32 KiB and waits at least 65 seconds between attempts for the same key. Another task can trigger a later update. The last few tasks may be absent until then. There is no model call for telemetry. Sky returns the task result without waiting for the server.
 
+Sky keeps every daily counter and fits the most recent events into the remaining space. If the counters alone exceed 32 KiB, preview reports the limit and the sender records `unavailable`. The local report still includes the full totals and up to 100 events with `--logs`.
+
 The server holds the latest pending report for up to seven days. The author's private Mac receives it over SSH. Once the Mac saves and acknowledges that revision, the server clears the queued body. An inactive key hash expires after 30 days. The dashboard covers 30 UTC days. Older local totals are pruned on refresh or next launch. A local mapping for delayed deliveries expires after 38 inactive days when the inbox opens. No public dashboard or public report retrieval is provided.
 
 `sent` means the relay accepted a summary. It does not confirm the Mac has collected it. `unavailable` means delivery failed. `attempted` records an attempt without a recorded outcome. Missing reports do not change Sky's checks, worker result or exit status.

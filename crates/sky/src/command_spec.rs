@@ -419,7 +419,14 @@ pub fn missing_check_executable<'a>(
             continue;
         }
         let resolved = if name == "python3" {
-            sandbox_python(python).map(|_| ())
+            // The standalone launcher has no bundled interpreter. An invalid
+            // configured path must not silently select a different Python.
+            let Some(path) = python else {
+                return Ok(Some(row));
+            };
+            sandbox_python(Some(path))
+                .map(|_| ())
+                .map_err(|_| INVALID_COMMAND.to_string())
         } else {
             resolve_executable(name, toolchain.as_ref()).map(|_| ())
         };
@@ -430,6 +437,47 @@ pub fn missing_check_executable<'a>(
         }
     }
     Ok(None)
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_preflight_matches_launch_without_executing_checks() {
+    let row = |args: &[&str]| PolicyRow {
+        id: "acceptance".into(),
+        cwd: ".".into(),
+        timeout: 1,
+        argv: args.iter().map(|s| s.to_string()).collect(),
+    };
+    let rows = [
+        row(&["sky-file-check", "markdown", "output.md"]),
+        row(&["python3", "-B", "test.py"]),
+        row(&["test", "-f", "output.md"]),
+        row(&["sky-absent-fixture-cmd"]),
+    ];
+    let python = Some(Path::new("/usr/bin/true"));
+    assert!(
+        missing_check_executable(&rows[..3], python)
+            .unwrap()
+            .is_none()
+    );
+    assert!(std::ptr::eq(
+        missing_check_executable(&rows, python).unwrap().unwrap(),
+        &rows[3]
+    ));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_preflight_rejects_unavailable_python_without_falling_back() {
+    let rows = [PolicyRow {
+        id: "check".into(),
+        cwd: ".".into(),
+        timeout: 1,
+        argv: vec!["python3".into(), "-B".into(), "test.py".into()],
+    }];
+    for path in [None, Some(Path::new("/usr/bin/sky-absent-python"))] {
+        assert!(missing_check_executable(&rows, path).unwrap().is_some());
+    }
 }
 
 pub fn prepare(row: &PolicyRow, paths: &CommandPaths) -> Result<Plan, String> {

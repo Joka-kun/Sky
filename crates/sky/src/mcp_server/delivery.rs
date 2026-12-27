@@ -176,6 +176,24 @@ pub fn append_failure_summary(fields: &mut Vec<(String, JsonValue)>, details: &J
     {
         fields.push(("handoff_text".into(), JsonValue::String(text.into())));
     }
+    // Status replies omit the worker telemetry object. Expose only the
+    // validated numeric status, never provider text or arbitrary diagnostics.
+    if matches!(
+        details.get("error_code").and_then(JsonValue::as_str),
+        Some(
+            "MODEL_AUTH_ERROR"
+                | "MODEL_RATE_LIMITED"
+                | "MODEL_PROVIDER_UNAVAILABLE"
+                | "MODEL_HTTP_ERROR"
+        )
+    ) && let Some(status @ 400..=599) = details
+        .get("worker_telemetry")
+        .and_then(|v| v.get("diagnostic"))
+        .and_then(|v| v.get("http_status"))
+        .and_then(JsonValue::as_u64)
+    {
+        fields.push(("http_status".into(), JsonValue::Number(status.to_string())));
+    }
     for key in ["check_id", "executable"] {
         if let Some(value) = details.get(key).and_then(JsonValue::as_str) {
             fields.push((key.into(), JsonValue::String(value.into())));

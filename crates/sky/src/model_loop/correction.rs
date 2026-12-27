@@ -36,9 +36,8 @@ impl Session<'_> {
         {
             return Err("TOOL_BUDGET_EXCEEDED".into());
         }
-        self.messages =
-            append_rejected_json(&self.messages, record, self.limits.max_context_bytes)?;
-        self.notice.invalidate_cache();
+        let budget = self.limits.max_context_bytes;
+        self.correct_history(|messages| append_rejected_json(messages, record, budget))?;
         self.corrections.json += 1;
         Ok(Next::Retry)
     }
@@ -54,13 +53,8 @@ impl Session<'_> {
             return Err("INCOMPLETE_SUBMISSION".into());
         }
         self.require_next_turn(self.turns.len() + 1)?;
-        self.messages = incomplete_completion(
-            &self.messages,
-            turn,
-            self.limits.max_context_bytes,
-            reminder,
-        )?;
-        self.notice.invalidate_cache();
+        let budget = self.limits.max_context_bytes;
+        self.correct_history(|messages| incomplete_completion(messages, turn, budget, reminder))?;
         if matches!(self.submission, Submission::WorkspaceReport) {
             self.corrections.report_requests = Some(2);
         }
@@ -129,6 +123,26 @@ impl Session<'_> {
         Ok(Next::Retry)
     }
 
+    fn correct_history(
+        &mut self,
+        append: impl Fn(&JsonValue) -> Result<JsonValue, &'static str>,
+    ) -> Result<(), &'static str> {
+        match append(&self.messages) {
+            Ok(messages) => {
+                self.messages = messages;
+                self.notice.invalidate_cache();
+                Ok(())
+            }
+            Err(CONTEXT_LIMIT) => self
+                .notice
+                .without_reminders(&mut self.messages, |history| {
+                    *history = append(history)?;
+                    Ok(())
+                }),
+            Err(error) => Err(error),
+        }
+    }
+
     // Validate both additions before changing the transcript. A rejected
     // correction must leave committed messages byte-for-byte unchanged.
     pub(super) fn append_feedback(
@@ -167,6 +181,119 @@ mod tests {
                 "INCOMPLETE_SUBMISSION"
             );
         }
+    }
+
+    fn delegation(messages: JsonValue) -> Session<'static> {
+        Session {
+            limits: Limits {
+                max_turns: 32,
+                max_tool_calls: 96,
+                max_context_bytes: 4096,
+            },
+            submission: Submission::Delegation,
+            messages,
+            turns: vec![],
+            used_calls: 0,
+            notice: BudgetNotices::default(),
+            repair_hints: vec![],
+            corrections: Corrections::default(),
+            review_round: 0,
+        }
+    }
+
+    #[test]
+    fn submission_warning_reserves_verification_even_for_a_combined_edit() {
+        let mut session = delegation(JsonValue::Array(vec![]));
+        assert_eq!(session.final_submission_hint(), None);
+        session.used_calls = 94;
+        assert!(
+            session
+                .final_submission_hint()
+                .unwrap()
+                .contains("Two tool calls")
+        );
+        session.used_calls = 95;
+        assert!(
+            session
+                .final_submission_hint()
+                .unwrap()
+                .contains("Only code_verify")
+        );
+        session.limits.max_tool_calls = usize::MAX;
+        session.limits.max_turns = 1;
+        assert!(
+            session
+                .final_submission_hint()
+                .unwrap()
+                .contains("Last model turn")
+        );
+        session.submission = Submission::Optional;
+        assert_eq!(session.final_submission_hint(), None);
+        session.submission = Submission::Delegation;
+        session.limits.max_turns = 0;
+        assert_eq!(session.final_submission_hint(), None);
+    }
+
+    #[test]
+    fn feedback_displaces_only_runtime_notices_and_only_if_it_fits() {
+        let task = json::parse(r#"[{"role":"user","content":"task"}]"#).unwrap();
+        let mut session = delegation(task.clone());
+        append_budget_notice(
+            &mut session.messages,
+            &session.limits,
+            16,
+            16,
+            &mut session.notice,
+        );
+        let before = session.messages.clone();
+        let feedback = JsonValue::String("я".repeat(220));
+        let mut expected = task.as_array().unwrap().clone();
+        expected.push(feedback.clone());
+        let expected = JsonValue::Array(expected);
+        session.limits.max_context_bytes = json::stringify(&expected).len() - 1;
+        assert_eq!(
+            session.append_feedback(None, feedback.clone()).unwrap_err(),
+            CONTEXT_LIMIT
+        );
+        assert_eq!(session.messages, before);
+        assert_eq!(session.notice.indices(), &[1]);
+        session.limits.max_context_bytes += 1;
+        session.append_feedback(None, feedback).unwrap();
+        assert_eq!(session.messages, expected);
+        assert!(session.notice.indices().is_empty());
+    }
+
+    #[test]
+    fn correction_preserves_user_copy_of_a_runtime_reminder() {
+        let mut session = delegation(JsonValue::Array(vec![]));
+        append_budget_notice(
+            &mut session.messages,
+            &session.limits,
+            16,
+            16,
+            &mut session.notice,
+        );
+        let user_copy = session.messages.clone();
+        session.notice = BudgetNotices::default();
+        append_budget_notice(
+            &mut session.messages,
+            &session.limits,
+            16,
+            16,
+            &mut session.notice,
+        );
+        assert_eq!(session.notice.indices(), &[1]);
+        session
+            .correct_history(|history| {
+                if history == &user_copy {
+                    Ok(history.clone())
+                } else {
+                    Err(CONTEXT_LIMIT)
+                }
+            })
+            .unwrap();
+        assert_eq!(session.messages, user_copy);
+        assert!(session.notice.indices().is_empty());
     }
 
     #[test]

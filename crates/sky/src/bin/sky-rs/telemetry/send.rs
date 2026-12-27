@@ -168,13 +168,15 @@ pub(crate) fn background(base: &Path) -> Option<()> {
     if key(base).as_deref() != Some(&secret) {
         return None;
     }
-    let summary = telemetry_report::automatic(base, Some(&secret)).ok()?;
+    let Ok(summary) = telemetry_report::automatic(base, Some(&secret)) else {
+        return mark(base, &secret, now(), "unavailable");
+    };
     if summary.get("buckets")?.as_array()?.is_empty() {
         return None;
     }
     let body = json::stringify(&summary);
-    if body.len() > 32_768 {
-        return None;
+    if body.len() > telemetry_report::MAX_UPLOAD_BYTES {
+        return mark(base, &secret, now(), "unavailable");
     }
     let url = net::parse_url(ENDPOINT).ok()?;
     let time = now();

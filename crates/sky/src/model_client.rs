@@ -8,12 +8,16 @@ pub const ERR_MODEL_PROVIDER_UNAVAILABLE: &str = "MODEL_PROVIDER_UNAVAILABLE";
 pub const ERR_MODEL_HTTP_ERROR: &str = "MODEL_HTTP_ERROR";
 pub const ERR_MODEL_PROVIDER_ERROR: &str = "MODEL_PROVIDER_ERROR";
 
+/// Only symbolic decoder errors belong in local receipts. Allow the
+/// known UTF-8 code without admitting arbitrary numbers or response text.
+pub fn valid_protocol_reason(reason: &str) -> bool {
+    reason == "INVALID_UTF8"
+        || ((1..=64).contains(&reason.len())
+            && reason.bytes().all(|b| b.is_ascii_uppercase() || b == b'_'))
+}
+
 fn protocol_failure(stage: &str, reason: &str) -> String {
-    // Decoder errors are symbolic codes. Keep raw response text out of the receipt.
-    let reason = if !reason.is_empty()
-        && reason.len() <= 64
-        && reason.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')
-    {
+    let reason = if valid_protocol_reason(reason) {
         reason
     } else {
         "UNKNOWN"
@@ -25,10 +29,10 @@ fn protocol_failure(stage: &str, reason: &str) -> String {
 }
 
 fn map_stream_turn_error(error: &str) -> String {
-    if error == "MODEL_ERROR" {
-        ERR_MODEL_PROVIDER_ERROR.to_string()
-    } else {
-        protocol_failure("stream_event", error)
+    match error {
+        ERR_MODEL_AUTH_ERROR | ERR_MODEL_RATE_LIMITED => error.to_string(),
+        "MODEL_ERROR" => ERR_MODEL_PROVIDER_ERROR.to_string(),
+        _ => protocol_failure("stream_event", error),
     }
 }
 

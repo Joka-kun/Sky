@@ -175,7 +175,7 @@ impl Session<'_> {
                         return Ok(());
                     }
                     self.require_next_turn(self.turns.len())?;
-                    if let Some(hint) = repair_hint {
+                    if let Some(hint) = self.final_submission_hint().or(repair_hint) {
                         // Only one reminder per round. A pending budget notice
                         // can be delivered on the following tool round trip.
                         verification::remember(&mut self.repair_hints, &self.messages, hint);
@@ -240,6 +240,33 @@ impl Session<'_> {
         #[cfg(not(feature = "study-source-prefill-core"))]
         let _ = (effective_deadline, cancel);
         Ok(())
+    }
+
+    // A previous percentage reminder may still show several turns or calls.
+    // Use the last tool result to warn a worker that must submit explicitly.
+    fn final_submission_hint(&self) -> Option<&'static str> {
+        if matches!(self.submission, Submission::Optional) {
+            return None;
+        }
+        match self.limits.max_tool_calls.checked_sub(self.used_calls) {
+            Some(1) => {
+                return Some(
+                    "One tool call left. Only code_verify complete:true can submit a finished candidate within this budget. An edit plus verification costs two calls.",
+                );
+            }
+            Some(2) => {
+                return Some(
+                    "Two tool calls left. If ready, submit with code_verify complete:true. A final edit and verification use both calls, even when combined. Keep all checks intact.",
+                );
+            }
+            _ => {}
+        }
+        if self.limits.max_turns.checked_sub(self.turns.len()) == Some(1) {
+            return Some(
+                "Last model turn. Finish required edits and submit with code_verify complete:true in this batch. Keep all checks intact.",
+            );
+        }
+        None
     }
 
     fn require_next_turn(&self, consumed: usize) -> Result<(), String> {

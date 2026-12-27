@@ -17,7 +17,7 @@ pub(super) fn inspect(
         .output()
         .map_err(|_| "Cannot inspect image")?;
     if !out.status.success() {
-        return Err("Image not installed".into());
+        return Err(sky::container_engine::image_inspection_failure(&out.stderr).into());
     }
     let text = std::str::from_utf8(&out.stdout).map_err(|_| "Invalid image inspection")?;
     let rows: JsonValue = sky::json::parse_control(text).map_err(|_| "Invalid image inspection")?;
