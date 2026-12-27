@@ -270,7 +270,7 @@ fn openai_tools(turbo_mode: bool) -> Value {
                 "type": "function",
                 "function": {
                     "name": "batch_edit_verify",
-                    "description": "Apply 1..N edits/writes and run checks. Auto-finishes on pass.",
+                    "description": "Apply edits/writes and check. Pass finishes.",
                     "parameters": {
                         "type": "object",
                         "properties": {
@@ -289,8 +289,7 @@ fn openai_tools(turbo_mode: bool) -> Value {
                                     },
                                     "required": ["path"]
                                 }
-                            },
-                            "summary": {"type": "string"}
+                            }
                         },
                         "required": ["edits"]
                     }
@@ -300,13 +299,12 @@ fn openai_tools(turbo_mode: bool) -> Value {
                 "type": "function",
                 "function": {
                     "name": "compute_and_verify",
-                    "description": "Python 3: open(relative_path) reads full Read files. path saves exact stdout and checks it. Omit path for inspection only.",
+                    "description": "Python 3 opens full Read files. path saves and checks stdout; omit to inspect.",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "code": {"type": "string"},
-                            "path": {"type": "string"},
-                            "summary": {"type": "string"}
+                            "path": {"type": "string"}
                         },
                         "required": ["code"]
                     }
@@ -855,4 +853,21 @@ fn call_anthropic(
         .into_string()
         .map_err(|e| SkyError::Provider(format!("Anthropic read error: {e}")))?;
     parse_anthropic_response(&text)
+}
+
+#[test]
+fn fused_tools_do_not_require_or_request_a_summary() {
+    let tools = openai_tools(true);
+    let list = tools.as_array().unwrap();
+    assert_eq!(list.len(), 4);
+    for t in &list[..2] {
+        assert!(
+            t["function"]["parameters"]["properties"]
+                .get("summary")
+                .is_none()
+        );
+    }
+    assert_eq!(list[2]["function"]["name"], "code_read");
+    assert_eq!(list[3]["function"]["name"], "finish");
+    assert!(list[3]["function"]["parameters"]["properties"]["summary"].is_object());
 }
