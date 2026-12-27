@@ -9,6 +9,35 @@ use super::{
     ui_runtime_install_adapters, ui_runtime_load_and_attach,
 };
 
+const NATIVE_DELIVERY_CANCELLED: &str = "NATIVE_DELIVERY_CANCELLED";
+const NATIVE_DELIVERY_DEADLINE_EXCEEDED: &str = "NATIVE_DELIVERY_DEADLINE_EXCEEDED";
+const NATIVE_DELIVERY_APPLY_FAILED: &str = "NATIVE_DELIVERY_APPLY_FAILED";
+
+fn apply_error_code(error: &str) -> &'static str {
+    match error {
+        "CANCELLED" => NATIVE_DELIVERY_CANCELLED,
+        "DEADLINE_EXCEEDED" => NATIVE_DELIVERY_DEADLINE_EXCEEDED,
+        _ => NATIVE_DELIVERY_APPLY_FAILED,
+    }
+}
+
+#[test]
+fn native_apply_reports_interruption_without_exposing_other_errors() {
+    assert_eq!(apply_error_code("CANCELLED"), NATIVE_DELIVERY_CANCELLED);
+    assert_eq!(
+        apply_error_code("DEADLINE_EXCEEDED"),
+        NATIVE_DELIVERY_DEADLINE_EXCEEDED
+    );
+    assert_eq!(
+        apply_error_code("failed to lock directory"),
+        NATIVE_DELIVERY_APPLY_FAILED
+    );
+    assert_eq!(
+        apply_error_code("CANCELLED during recovery"),
+        NATIVE_DELIVERY_APPLY_FAILED
+    );
+}
+
 struct DeliveryBundle {
     prepared: Prepared,
     _guard: CancelObserverGuard,
@@ -78,14 +107,11 @@ fn run_native_delivery_inner(
     native_profile_text: &str,
 ) -> Result<NativeDeliveryOutcome, &'static str> {
     const NATIVE_DELIVERY_NOT_ELIGIBLE: &str = "NATIVE_DELIVERY_NOT_ELIGIBLE";
-    const NATIVE_DELIVERY_CANCELLED: &str = "NATIVE_DELIVERY_CANCELLED";
-    const NATIVE_DELIVERY_DEADLINE_EXCEEDED: &str = "NATIVE_DELIVERY_DEADLINE_EXCEEDED";
     const NATIVE_DELIVERY_PROFILE_FAILED: &str = "NATIVE_DELIVERY_PROFILE_FAILED";
     const NATIVE_DELIVERY_EXECUTOR_FAILED: &str = "NATIVE_DELIVERY_EXECUTOR_FAILED";
     const NATIVE_DELIVERY_PACKAGE_FAILED: &str = "NATIVE_DELIVERY_PACKAGE_FAILED";
     const NATIVE_DELIVERY_REVIEW_FAILED: &str = "NATIVE_DELIVERY_REVIEW_FAILED";
     const NATIVE_DELIVERY_APPROVAL_FAILED: &str = "NATIVE_DELIVERY_APPROVAL_FAILED";
-    const NATIVE_DELIVERY_APPLY_FAILED: &str = "NATIVE_DELIVERY_APPLY_FAILED";
 
     let validated =
         crate::envelope::validate(project, sealed, policy).map_err(|_| INVALID_INPUT)?;
@@ -280,7 +306,7 @@ fn run_native_delivery_inner(
                 match delivery_bundle {
                     Some(DeliveryBundle {
                         prepared: mut prep,
-                        _guard,
+                        _guard: guard,
                         cancelled_flag: cancel_flag,
                         deadline,
                         verified,
@@ -517,6 +543,7 @@ fn run_native_delivery_inner(
                             &review,
                             &cancel_flag,
                             deadline,
+                            Some(&guard.marker),
                         ) {
                             Ok(receipt) => {
                                 let receipt_json = receipt.to_json_value();
@@ -536,14 +563,14 @@ fn run_native_delivery_inner(
                                     delivery_error: deliv_err,
                                 })
                             }
-                            Err(_) => Ok(NativeDeliveryOutcome {
+                            Err(error) => Ok(NativeDeliveryOutcome {
                                 runtime: Outcome {
                                     outcome,
                                     tools_used,
                                     terminal,
                                 },
                                 delivery: None,
-                                delivery_error: Some(NATIVE_DELIVERY_APPLY_FAILED.to_string()),
+                                delivery_error: Some(apply_error_code(&error).to_string()),
                             }),
                         }
                     }

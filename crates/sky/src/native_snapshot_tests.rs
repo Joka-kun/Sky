@@ -199,8 +199,14 @@ fn native_snapshot_acceptance_rejects_tampering_without_reexecution() {
             _ => unreachable!(),
         }
         let before = fs::read(f.producer.source_project().join("main.py")).unwrap();
-        let result =
-            approval.apply_native_until(&mut f.producer, &f.package, &review, &cancel, deadline);
+        let result = approval.apply_native_until(
+            &mut f.producer,
+            &f.package,
+            &review,
+            &cancel,
+            deadline,
+            None,
+        );
         if fault == "success" {
             let receipt = result.unwrap();
             assert_eq!(receipt.status(), "applied");
@@ -227,7 +233,14 @@ fn native_snapshot_acceptance_rejects_tampering_without_reexecution() {
         }
         assert!(
             approval
-                .apply_native_until(&mut f.producer, &f.package, &review, &cancel, deadline)
+                .apply_native_until(
+                    &mut f.producer,
+                    &f.package,
+                    &review,
+                    &cancel,
+                    deadline,
+                    None
+                )
                 .is_err(),
             "{fault}: permit must be consumed even on failure"
         );
