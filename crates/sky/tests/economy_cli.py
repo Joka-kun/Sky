@@ -88,9 +88,17 @@ def run(binary, folder, options, document=False, document_excerpt=None):
         assert any('observation omitted' in m.get('content','') for p in received for m in p['messages'] if isinstance(m.get('content'),str))
     if document:
         first = [m for m in received[1]['messages'] if m['role']=='tool'][-1]['content']
-        second = [m for m in received[2]['messages'] if m['role']=='tool'][-1]['content']
         assert 'Lossy advisory document excerpt' in first and '1: Advisory guide' not in first
-        assert '1: Advisory guide' in second,'LITERAL_RECOVERY_READ_UNAVAILABLE'
+        # A duplicate page can refer to the first read. In the new request
+        # that earlier tool result must now contain the full literal.
+        results = [m for m in received[2]['messages'] if m['role'] == 'tool']
+        assert len(results) == 2
+        literal, repeat = results
+        assert literal['tool_call_id'] == 'call_0_0' and repeat['tool_call_id'] == 'call_1_0'
+        expected_text = ''.join(f'{n}: {line}' for n, line in enumerate(files['guide.md'].splitlines(True), 1))
+        assert literal['content'].partition('\n')[2] == expected_text, 'LITERAL_RECOVERY_READ_UNAVAILABLE'
+        assert 'Same file page as earlier code_read "call_0_0".' in repeat['content']
+        assert '1: Advisory guide' not in repeat['content']
     return received,dict(passed=True,path=str(folder),model_requests=len(received),tools_used=result['tools_used'],request_utf8_bytes=sum(len(json.dumps(p,ensure_ascii=False,separators=(',',':')).encode()) for p in received))
 
 
@@ -98,6 +106,8 @@ def main():
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument('--binary',type=Path,required=True); cli.add_argument('--control',type=Path,required=True); cli.add_argument('--output',type=Path,required=True)
     args=cli.parse_args(); assert not args.output.exists()
+    args.binary = args.binary.resolve(strict=True)
+    args.control = args.control.resolve(strict=True)
     base=Path(tempfile.mkdtemp(prefix='sky-token-economy-')).resolve(); base.chmod(0o700)
     variants = [('off',{}),('mask',dict(history_keep_turns=2)),('lazy',dict(lazy_tools=True)),
         ('brief',dict(brief=True)),('reuse',dict(reuse=True)),
