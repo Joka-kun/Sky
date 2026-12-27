@@ -44,6 +44,19 @@ def _result(reply):
     return data
 
 
+def _project_success(data):
+    # MCP isError covers the tool call. A project can separately report
+    # failure in its JSON payload, even when it echoes the requested files.
+    for key in ("ok", "success"):
+        _require(data.get(key, True) is True)
+    for key in ("timed_out", "cancelled"):
+        _require(data.get(key, False) is False)
+    if "state" in data:
+        _require(data["state"] in ("SUCCEEDED", "DONE", "COMPLETED", "SUCCESS", "OK", "STAGED", "DELIVERED"))
+    if "exit" in data:
+        _require(type(data["exit"]) is int and data["exit"] == 0)
+
+
 def sky_run_tool():
     """Advertise this tool only on an explicitly enabled, prepared connection."""
     return {
@@ -97,6 +110,7 @@ class PreparedDelivery:
         _require(type(receipt.get("changed_file_count")) is int and receipt["changed_file_count"] == len(files))
         self._audit("bind", {"receipt": digest, "changed_files": dict(files)})
         transfer = self._invoke("project", "deliver_candidate")
+        _project_success(transfer)
         _require(transfer.get("receipt") == digest and transfer.get("changed_files") == files)
         check = self._invoke("project", "public_check")
         _require(type(check.get("exit")) is int and check["exit"] == 0)
