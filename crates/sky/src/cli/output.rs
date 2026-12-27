@@ -510,8 +510,8 @@ pub(super) fn model_cli_encode_delivery(
     outcome: sky::model_loop::Outcome,
     tools_used: u64,
     terminal: bool,
-    delivery: Option<JsonValue>,
-    delivery_error: Option<String>,
+    delivery: Option<&JsonValue>,
+    delivery_error: Option<&str>,
     max_bytes: usize,
 ) -> Result<String, &'static str> {
     const OUTPUT_LIMIT: &str = "OUTPUT_LIMIT";
@@ -528,7 +528,7 @@ pub(super) fn model_cli_encode_delivery(
         .checked_add(r#","delivery_error":null"#.len())
         .ok_or(OUTPUT_LIMIT)?;
 
-    let delivery_val_len = match &delivery {
+    let delivery_val_len = match delivery {
         Some(val) => {
             let len = output_canonical_json_len(val, 0, max_bytes)?;
             len.saturating_sub(4)
@@ -539,7 +539,7 @@ pub(super) fn model_cli_encode_delivery(
         .checked_add(delivery_val_len)
         .ok_or(OUTPUT_LIMIT)?;
 
-    let delivery_err_len = match &delivery_error {
+    let delivery_err_len = match delivery_error {
         Some(err_str) => {
             let len = output_escaped_str_len(err_str, max_bytes)?;
             len.saturating_sub(4)
@@ -573,7 +573,6 @@ pub(super) fn model_cli_encode_delivery(
     }
 
     let receipt_applied = delivery
-        .as_ref()
         .and_then(|d| match d {
             JsonValue::Object(fields) => {
                 let mut status_applied = false;
@@ -594,9 +593,9 @@ pub(super) fn model_cli_encode_delivery(
 
     let overall_ok = model_ok && delivery_error.is_none() && receipt_applied;
 
-    let delivery_val = delivery.unwrap_or(JsonValue::Null);
+    let delivery_val = delivery.unwrap_or(&JsonValue::Null);
     let delivery_err_val = delivery_error
-        .map(JsonValue::String)
+        .map(|error| JsonValue::String(error.into()))
         .unwrap_or(JsonValue::Null);
 
     let mut new_fields = Vec::with_capacity(parsed.len() + 3);
