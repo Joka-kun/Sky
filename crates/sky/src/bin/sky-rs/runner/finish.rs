@@ -237,7 +237,10 @@ impl Run<'_> {
                 selection,
                 &value.receipt,
                 scope,
-                cancel_path.as_deref(),
+                receipt::ApplyWindow {
+                    cancel_path: cancel_path.as_deref(),
+                    deadline: self.deadline(),
+                },
             ) {
                 Ok(()) => {
                     applied = true;
@@ -246,6 +249,9 @@ impl Run<'_> {
                     if failure == "CANCELLED" {
                         interruption = Some("CANCELLED");
                         status = Some("CANCELLED");
+                    } else if failure == "DEADLINE_EXCEEDED" {
+                        interruption = Some("DEADLINE_EXCEEDED");
+                        status = Some("TIMEOUT");
                     }
                     apply_error = Some(failure);
                 }

@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
+use std::time::Instant;
 
 use sky::candidate_delivery::NEW_OUTPUT_MODE;
 pub use sky::candidate_delivery::{Receipt, load};
@@ -269,6 +270,11 @@ fn revalidate_candidate_workspace(
     Ok(())
 }
 
+pub struct ApplyWindow<'a> {
+    pub cancel_path: Option<&'a Path>,
+    pub deadline: Instant,
+}
+
 pub fn apply(
     project: &Path,
     run: &Path,
@@ -276,7 +282,7 @@ pub fn apply(
     selection: &Selection,
     receipt: &Receipt,
     scope: &Scope,
-    cancel_path: Option<&Path>,
+    window: ApplyWindow<'_>,
 ) -> Result<(), String> {
     let Scope { writable, creates } = scope;
     let root = Root::open(project)?;
@@ -419,8 +425,12 @@ pub fn apply(
     // Recovery backups and source validation can outlast the worker by a
     // significant interval. This is the last safe point to stop the whole
     // transaction. Once publication starts, finish it or compensate it.
-    if run.join("cancel").exists() || cancel_path.is_some_and(Path::exists) {
+    if run.join("cancel").exists() || window.cancel_path.is_some_and(Path::exists) {
         return Err("CANCELLED".into());
+    }
+
+    if Instant::now() >= window.deadline {
+        return Err("DEADLINE_EXCEEDED".into());
     }
 
     let mut written: Vec<Written> = Vec::new();
@@ -772,18 +782,33 @@ mod tests {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn cancellation_before_publication_preserves_deleted_and_created_paths() {
-        check_interrupted_apply("internal");
-        check_interrupted_apply("external");
+        check_interrupted_apply(Stop::Internal);
+        check_interrupted_apply(Stop::External);
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn cli_apply_respects_the_project_transaction_lock() {
-        check_interrupted_apply("locked");
+        check_interrupted_apply(Stop::Locked);
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    fn check_interrupted_apply(reason: &str) {
+    #[test]
+    fn expired_apply_does_not_start_a_source_transaction() {
+        check_interrupted_apply(Stop::Deadline);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[derive(PartialEq)]
+    enum Stop {
+        Internal,
+        External,
+        Locked,
+        Deadline,
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn check_interrupted_apply(reason: Stop) {
         let temp = crate::util::TempDir::new().unwrap();
         let project = temp.path().join("project");
         let run = temp.path().join("run");
@@ -809,12 +834,12 @@ mod tests {
         // The plan only appears after backups, so the external marker
         // deterministically models cancellation during preparation.
         let plan = run.join("APPLY-PLAN.json");
-        let _guard = if reason == "locked" {
+        let _guard = if reason == Stop::Locked {
             Some(Root::open(&project).unwrap().lock_apply().unwrap())
         } else {
             None
         };
-        if reason == "internal" {
+        if reason == Stop::Internal {
             fs::write(run.join("cancel"), b"1").unwrap();
         }
         let result = apply(
@@ -824,14 +849,28 @@ mod tests {
             &selection,
             &receipt,
             &scope,
-            (reason == "external").then_some(plan.as_path()),
+            ApplyWindow {
+                cancel_path: (reason == Stop::External).then_some(plan.as_path()),
+                deadline: if reason == Stop::Deadline {
+                    Instant::now()
+                } else {
+                    Instant::now() + std::time::Duration::from_secs(60)
+                },
+            },
         );
         let error = result.unwrap_err();
-        if reason == "locked" {
+        if reason == Stop::Locked {
             assert!(error.contains("failed to acquire lock"), "{error}");
             assert!(!plan.exists());
         } else {
-            assert_eq!(error, "CANCELLED");
+            assert_eq!(
+                error,
+                if reason == Stop::Deadline {
+                    "DEADLINE_EXCEEDED"
+                } else {
+                    "CANCELLED"
+                }
+            );
             assert!(plan.exists());
         }
         assert!(!run.join("APPLY-STATUS.json").exists());
@@ -978,7 +1017,10 @@ mod tests {
                 writable,
                 creates: vec![],
             },
-            None,
+            ApplyWindow {
+                cancel_path: None,
+                deadline: Instant::now() + std::time::Duration::from_secs(60),
+            },
         );
         if force_rollback {
             assert!(result.unwrap_err().contains("source changes rolled back"));
