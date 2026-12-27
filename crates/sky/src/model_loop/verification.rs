@@ -10,6 +10,7 @@ use crate::{json::JsonValue as J, one_turn::Outcome};
 use std::borrow::Cow;
 
 const INSPECT: &str = "The same checks failed twice. Inspect the first failing diagnostic and the exact affected source (including whitespace). Make a targeted change before retrying. Keep all checks intact.";
+const SILENT_FAILURE: &str = "A check can fail without output. For example, grep exits with 1 when no lines match. Compare the exact source and whitespace with the task requirements before retrying. Keep all checks intact.";
 const REPLAN: &str = "The same checks failed four times. Reconsider the approach using the failing case and the task requirements. Avoid repeating a previous fix or weakening a check.";
 
 #[derive(PartialEq)]
@@ -129,7 +130,12 @@ pub(super) fn review(turns: &[Outcome]) -> Result<Option<&'static str>, &'static
     }
     let count = rounds.len();
     if count < 2 {
-        return Ok(None);
+        let silent_failure = rounds[0].failed.iter().all(|check| {
+            matches!(check.exit, J::Number(code) if code != "0")
+                && check.stdout.is_empty()
+                && check.stderr.is_empty()
+        });
+        return Ok(silent_failure.then_some(SILENT_FAILURE));
     }
     // Four identical receipts, or three trips around the same two revisions.
     // A changed diagnostic or new candidate can still make useful progress.
@@ -194,6 +200,57 @@ mod tests {
 
     fn fail(revision: u32) -> Outcome {
         attempt(revision, "qa", "missing anchor", false)
+    }
+
+    #[test]
+    fn silent_failure_hint() {
+        let mut turns = vec![attempt(1, "qa", "", false)];
+        assert_eq!(review(&turns), Ok(Some(SILENT_FAILURE)));
+        turns.push(attempt(2, "qa", "", false));
+        assert_eq!(review(&turns), Ok(Some(INSPECT)));
+
+        assert_eq!(review(&[fail(1)]), Ok(None));
+        assert_eq!(review(&[fail(1), fail(2)]), Ok(Some(INSPECT)));
+    }
+
+    #[test]
+    fn silent_failure_requires_a_nonzero_exit_and_all_failed_checks_to_be_silent() {
+        for exit in ["0", "null"] {
+            let mut zero_or_null_exit = attempt(1, "qa", "", false);
+            let body = json::stringify(&zero_or_null_exit.tool_results[0]);
+            zero_or_null_exit.tool_results[0] =
+                json::parse(&body.replace(r#""exit_code":1"#, &format!(r#""exit_code":{exit}"#)))
+                    .unwrap();
+            assert_eq!(review(&[zero_or_null_exit]), Ok(None));
+        }
+
+        for field in ["timed_out", "output_truncated"] {
+            let mut incomplete = attempt(1, "qa", "", false);
+            let body = json::stringify(&incomplete.tool_results[0]);
+            incomplete.tool_results[0] = json::parse(&body.replace(
+                &format!(r#""{field}":false"#),
+                &format!(r#""{field}":true"#),
+            ))
+            .unwrap();
+            assert_eq!(review(&[incomplete]), Ok(None));
+        }
+
+        let mut mixed = attempt(1, "silent", "", false);
+        let noisy = attempt(1, "noisy", "diagnostic", false);
+        let noisy_check = noisy.tool_results[0]
+            .get("checks")
+            .unwrap()
+            .as_array()
+            .unwrap()[0]
+            .clone();
+        let J::Object(fields) = &mut mixed.tool_results[0] else {
+            unreachable!()
+        };
+        let (_, J::Array(checks)) = fields.iter_mut().find(|(k, _)| k == "checks").unwrap() else {
+            unreachable!()
+        };
+        checks.push(noisy_check);
+        assert_eq!(review(&[mixed]), Ok(None));
     }
 
     #[test]
