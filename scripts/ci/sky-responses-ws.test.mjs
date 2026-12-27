@@ -197,3 +197,21 @@ test("changes turn headers on reuse and distinguishes caller and server JSON err
     assert.equal(seen.length, 4);
   } finally { await stop(local); globalThis.WebSocket = original; }
 });
+
+test("HTTP fallback preserves Retry-After on a rate-limited tool turn", async () => {
+  const upstream = http.createServer((req, res) => {
+    req.resume();
+    res.writeHead(429, {"retry-after":"2", "content-type":"application/json"}).end("{}");
+  });
+  const local = createBridge(await listen(upstream), "fixture");
+  try {
+    const url = await listen(local);
+    const response = await fetch(url + "/responses", {
+      method:"POST", headers:{authorization:"Bearer fixture", "x-codex-turn-state":"hint"},
+      body:JSON.stringify(body)
+    });
+    assert.equal(response.status, 429);
+    assert.equal(response.headers.get("retry-after"), "2");
+    assert.deepEqual(await response.json(), {});
+  } finally { await stop(local); await stop(upstream); }
+});

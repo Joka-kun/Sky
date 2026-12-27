@@ -360,6 +360,78 @@ fn resolve_executable(
     }
 }
 
+#[cfg(target_os = "macos")]
+fn sandbox_python(path: Option<&Path>) -> Result<(PathBuf, Option<PathBuf>), String> {
+    if let Some(path) = path {
+        // The standalone launcher has no bundled runtime. Never expand the
+        // Seatbelt read policy to accommodate its configured interpreter.
+        let chosen = crate::command::checked_python(path)?;
+        if crate::command::is_virtualenv_python(chosen) {
+            return Err(
+                "The native sandbox cannot access the configured virtual environment".into(),
+            );
+        }
+        let python = chosen
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", chosen.display()))?;
+        if !TRUSTED_BIN_PREFIXES
+            .iter()
+            .any(|prefix| python.starts_with(prefix))
+        {
+            return Err(INVALID_COMMAND.into());
+        }
+        let meta = std::fs::metadata(&python).map_err(|_| INVALID_COMMAND)?;
+        if !meta.is_file() || meta.mode() & 0o111 == 0 {
+            return Err(INVALID_COMMAND.into());
+        }
+        Ok((python, None))
+    } else {
+        // The installer verifies this exact bundled interpreter. Grant reads
+        // to its runtime only, outside the account/config directories.
+        let bin = std::env::current_exe().map_err(|_| INVALID_COMMAND.to_string())?;
+        let prefix = bin.parent().and_then(Path::parent).ok_or(INVALID_COMMAND)?;
+        let runtime = prefix.join("python");
+        let python = runtime.join("bin/python3");
+        let meta = std::fs::symlink_metadata(&python).map_err(|_| INVALID_COMMAND.to_string())?;
+        if !meta.is_file() || meta.nlink() != 1 || meta.mode() & 0o111 == 0 {
+            return Err(INVALID_COMMAND.into());
+        }
+        Ok((python, Some(runtime)))
+    }
+}
+
+/// Check the same fixed executable locations as the native worker, without
+/// running any command. The worker resolves them again at execution time.
+#[cfg(target_os = "macos")]
+pub fn missing_check_executable<'a>(
+    rows: &'a [PolicyRow],
+    python: Option<&Path>,
+) -> Result<Option<&'a PolicyRow>, String> {
+    let toolchain = find_rust_toolchain();
+    let mut seen = std::collections::BTreeSet::new();
+    for row in rows {
+        if crate::builtin_check::supported(&row.argv) {
+            continue;
+        }
+        validate_metadata(row)?;
+        let name = row.argv[0].as_str();
+        if !seen.insert(name) {
+            continue;
+        }
+        let resolved = if name == "python3" {
+            sandbox_python(python).map(|_| ())
+        } else {
+            resolve_executable(name, toolchain.as_ref()).map(|_| ())
+        };
+        match resolved {
+            Ok(()) => {}
+            Err(error) if error == INVALID_COMMAND => return Ok(Some(row)),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(None)
+}
+
 pub fn prepare(row: &PolicyRow, paths: &CommandPaths) -> Result<Plan, String> {
     #[cfg(not(target_os = "macos"))]
     {
@@ -488,52 +560,19 @@ pub fn prepare(row: &PolicyRow, paths: &CommandPaths) -> Result<Plan, String> {
             }
         }
 
-        let standalone_python = std::env::var_os("SKY_STANDALONE_PYTHON");
-        let (executable, is_rust) = if row.argv[0] == "python3"
-            && crate::command::uses_macos_sandbox()
-            && let Some(path) = standalone_python
-        {
-            // The standalone launcher has no bundled runtime. Never expand the
-            // Seatbelt read policy to accommodate its configured interpreter.
-            let chosen = crate::command::checked_python(Path::new(&path))?;
-            if crate::command::is_virtualenv_python(chosen) {
-                return Err(
-                    "The native sandbox cannot access the configured virtual environment".into(),
-                );
-            }
-            let python = chosen
-                .canonicalize()
-                .map_err(|e| format!("{}: {e}", chosen.display()))?;
-            if !TRUSTED_BIN_PREFIXES
-                .iter()
-                .any(|prefix| python.starts_with(prefix))
-            {
-                return Err(INVALID_COMMAND.into());
-            }
-            let meta = std::fs::metadata(&python).map_err(|_| INVALID_COMMAND)?;
-            if !meta.is_file() || meta.mode() & 0o111 == 0 {
-                return Err(INVALID_COMMAND.into());
-            }
-            (python, false)
-        } else if row.argv[0] == "python3" && crate::command::uses_macos_sandbox() {
-            // The installer verifies this exact bundled interpreter. Grant reads
-            // to its runtime only, outside the account/config directories.
-            let bin = std::env::current_exe().map_err(|_| INVALID_COMMAND.to_string())?;
-            let prefix = bin.parent().and_then(Path::parent).ok_or(INVALID_COMMAND)?;
-            let runtime = prefix.join("python");
-            let python = runtime.join("bin/python3");
-            let meta =
-                std::fs::symlink_metadata(&python).map_err(|_| INVALID_COMMAND.to_string())?;
-            if !meta.is_file() || meta.nlink() != 1 || meta.mode() & 0o111 == 0 {
-                return Err(INVALID_COMMAND.into());
-            }
-            let held = Root::open(&runtime)?;
-            extra_read_dirs.push(validate_raw_path_string(&runtime)?.to_string());
-            runtime_roots.push(held);
-            (python, false)
-        } else {
-            resolve_executable(&row.argv[0], rust_toolchain.as_ref())?
-        };
+        let (executable, is_rust) =
+            if row.argv[0] == "python3" && crate::command::uses_macos_sandbox() {
+                let path = std::env::var_os("SKY_STANDALONE_PYTHON");
+                let (python, bundled) = sandbox_python(path.as_deref().map(Path::new))?;
+                if let Some(runtime) = bundled {
+                    let held = Root::open(&runtime)?;
+                    extra_read_dirs.push(validate_raw_path_string(&runtime)?.to_string());
+                    runtime_roots.push(held);
+                }
+                (python, false)
+            } else {
+                resolve_executable(&row.argv[0], rust_toolchain.as_ref())?
+            };
         if row.argv[0] == "python3"
             && !crate::command::uses_macos_sandbox()
             && let Some(py_root) = executable.parent().and_then(|p| p.parent())
@@ -670,6 +709,32 @@ pub fn prepare(row: &PolicyRow, paths: &CommandPaths) -> Result<Plan, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn preflight_skips_builtins_and_distinguishes_missing_tools_from_exit_127() {
+        let row = |id: &str, args: &[&str]| PolicyRow {
+            id: id.into(),
+            cwd: ".".into(),
+            timeout: 10,
+            argv: args.iter().map(|arg| arg.to_string()).collect(),
+        };
+        let rows = [
+            row("builtin", &["sky-file-check", "markdown", "report.md"]),
+            row("shell", &["sh", "-c", "exit 127"]),
+            row("missing", &["sky-nonexistent-qa-tool", "--version"]),
+        ];
+        assert_eq!(missing_check_executable(&rows[..2], None).unwrap(), None);
+        assert_eq!(
+            missing_check_executable(&rows, None).unwrap(),
+            Some(&rows[2])
+        );
+        let invalid = [row("bad", &["./command"])];
+        assert_eq!(
+            missing_check_executable(&invalid, None).unwrap_err(),
+            INVALID_COMMAND
+        );
+    }
 
     #[test]
     fn test_raw_dot_rejection() {

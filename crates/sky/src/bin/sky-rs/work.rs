@@ -83,7 +83,7 @@ pub fn run(base: &Path, opts: &Opts) -> Result<i32, String> {
     runner::run(&base, &run).map(|(_, code)| code)
 }
 
-fn input_names(project: &Path) -> Result<Vec<String>, String> {
+pub(super) fn input_names(project: &Path) -> Result<Vec<String>, String> {
     let inputs = project.join("Inputs");
     util::reject_symlink_components(&inputs)?;
     let mut names = Vec::new();

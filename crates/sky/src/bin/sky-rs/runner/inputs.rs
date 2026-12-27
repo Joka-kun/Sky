@@ -283,12 +283,13 @@ impl Plan {
             .collect();
         reads.extend(private);
         let input_names = scoped_names(opts, &reads, &writes, task_file, &pinned, scoped)?;
-        let selection = selection::select_with(
+        let mut selection = selection::select_with(
             &project,
             input_names.as_deref(),
             opts.flag("exclude-media"),
             &build_files,
         )?;
+        selection.track_work_inputs = opts.one("workspace-report").is_some();
         let scope = selection::validate_scope(&project, &selection, &writes, &creates, scoped)?;
 
         let commands: Vec<Vec<String>> = checks

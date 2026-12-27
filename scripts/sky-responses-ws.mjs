@@ -200,7 +200,7 @@ export function createBridge(baseURL, allowedModel, observe, prepare = body => b
           if (typeof req.headers["x-codex-turn-state"] === "string") headers["x-codex-turn-state"]=req.headers["x-codex-turn-state"];
           const upstream = await fetch(base+(models?"/models":"/responses"),{method:req.method,headers,body:text,signal:stop.signal,redirect:"manual"});
           const returned = {};
-          for (const k of ["content-type","x-codex-turn-state"]) if (upstream.headers.has(k)) returned[k]=upstream.headers.get(k);
+          for (const k of ["content-type","x-codex-turn-state","retry-after"]) if (upstream.headers.has(k)) returned[k]=upstream.headers.get(k);
           res.writeHead(upstream.status,returned);
           if (upstream.body) await pipeline(Readable.fromWeb(upstream.body),res); else res.end();
         } finally {res.off("close",abort);}

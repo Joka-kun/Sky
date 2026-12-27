@@ -783,8 +783,6 @@ pub fn serve(base: &Path, opts: &Opts) -> Result<i32, String> {
                 if write_response(&response).is_err() {
                     break;
                 }
-                // Only the capped prefix of an oversized message was consumed,
-                // so the surviving loop discards/responds to the remaining fragments.
                 continue;
             }
         };
@@ -1262,7 +1260,7 @@ mod tests {
     }
 
     #[test]
-    fn read_frame_reports_eof_limit_and_fragments() {
+    fn read_frame_bounds_storage_and_resumes_at_the_next_line() {
         assert!(read_frame(&mut Cursor::new(Vec::new())).unwrap().is_none());
         let boundary = {
             let mut bytes = vec![b'a'; MAX_RPC - 1];
@@ -1272,16 +1270,22 @@ mod tests {
         let accepted = frame(boundary.clone());
         assert!(!accepted.oversized);
         assert_eq!(accepted.bytes, boundary);
-        let mut oversized = vec![b'a'; MAX_RPC + 1];
-        oversized.push(b'\n');
-        let mut cursor = Cursor::new(oversized);
-        let first = read_frame(&mut cursor).unwrap().unwrap();
-        assert!(first.oversized);
-        assert_eq!(first.bytes.len(), MAX_RPC + 1);
-        // Only the capped prefix was consumed; the tail survives as a fragment.
-        let tail = read_frame(&mut cursor).unwrap().unwrap();
-        assert!(!tail.oversized);
-        assert_eq!(tail.bytes, vec![b'\n']);
+        let ping = b"{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"id\":1}\n";
+        for size in [MAX_RPC, MAX_RPC + 1, MAX_RPC * 3] {
+            let mut line = vec![b'a'; size];
+            line.push(b'\n');
+            line.extend_from_slice(ping);
+            let mut cursor = Cursor::new(line);
+            let first = read_frame(&mut cursor).unwrap().unwrap();
+            assert!(first.oversized);
+            assert_eq!(first.bytes.len(), MAX_RPC + 1);
+            let second = read_frame(&mut cursor).unwrap().unwrap();
+            assert_eq!(second.bytes, ping);
+            assert!(read_frame(&mut cursor).unwrap().is_none());
+        }
+        let mut truncated = Cursor::new(vec![b'x'; MAX_RPC * 2]);
+        assert!(read_frame(&mut truncated).unwrap().unwrap().oversized);
+        assert!(read_frame(&mut truncated).unwrap().is_none());
     }
 
     #[test]

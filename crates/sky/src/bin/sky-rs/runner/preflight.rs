@@ -87,14 +87,20 @@ impl Run<'_> {
             let preflight =
                 cancellable_preflight(run, cancel_path.as_deref(), run_deadline, |cancel| {
                     if engine == Engine::NativeMacos {
-                        return config::check_isolation(
+                        config::check_isolation(
                             base,
                             "native_macos",
                             oci_profile,
                             cancel,
                             sky::model_client::Deadline::At(run_deadline),
-                        )
-                        .map(|()| None);
+                        )?;
+                        #[cfg(target_os = "macos")]
+                        return sky::command_spec::missing_check_executable(
+                            &docs.policy.checks,
+                            process::configured_python(base)?.as_deref(),
+                        );
+                        #[cfg(not(target_os = "macos"))]
+                        return Ok(None);
                     }
                     sky::container_engine::missing_check_executable(
                         &docs.policy.checks,
@@ -124,7 +130,12 @@ impl Run<'_> {
                     );
                     util::set_field(&mut result, "check_id", s(&row.id));
                     util::set_field(&mut result, "executable", s(&row.argv[0]));
-                    util::set_field(&mut result, "next_step", s(MISSING_TOOL_HINT));
+                    let hint = if engine == Engine::NativeMacos {
+                        "Make this executable available to the native macOS sandbox or choose a check environment that provides it. Rerun the original check."
+                    } else {
+                        MISSING_TOOL_HINT
+                    };
+                    util::set_field(&mut result, "next_step", s(hint));
                     run_event(
                         trace,
                         "check_executable_missing",

@@ -42,6 +42,7 @@ fn launcher_security_name_fold(name: &str) -> String {
 pub struct Selection {
     pub files: BTreeMap<String, FileSnapshot>,
     scoped: bool,
+    pub(super) track_work_inputs: bool,
     exclude_media: bool,
     build: Vec<String>,
 }
@@ -225,6 +226,15 @@ impl Selection {
         created: &[String],
         deleted: &[String],
     ) -> Result<bool, String> {
+        // Work selects the entire Inputs tree, even when it was initially empty.
+        // Ordinary scoped runs only promise to track explicitly selected names.
+        if self.track_work_inputs {
+            let mut names = super::work::input_names(project)?;
+            names.sort();
+            return Ok(names
+                .iter()
+                .eq(self.files.keys().filter(|name| name.starts_with("Inputs/"))));
+        }
         if self.scoped {
             return Ok(true);
         }
@@ -452,6 +462,7 @@ pub fn select_with(
     Ok(Selection {
         files,
         scoped: input_names.is_some(),
+        track_work_inputs: false,
         exclude_media: media,
         build,
     })
@@ -575,6 +586,34 @@ mod tests {
         assert!(
             validate_scope(temp.path(), &selection, &["missing.txt".into()], &[], true).is_err()
         );
+    }
+
+    #[test]
+    fn work_tracks_new_inputs_before_and_after_publication_only() {
+        let temp = super::super::util::TempDir::new().unwrap();
+        let project = temp.path();
+        fs::create_dir_all(project.join("Inputs/nested")).unwrap();
+        fs::write(project.join("TASK.md"), "sum").unwrap();
+        let root = Root::open(project).unwrap();
+        let mut selection = select(project, Some(&["TASK.md".into()])).unwrap();
+        for path in ["Inputs/order.txt", "Inputs/nested/order.txt"] {
+            fs::write(project.join(path), "4").unwrap();
+            selection.track_work_inputs = false;
+            selection.verify_source(project, &root).unwrap();
+            selection.track_work_inputs = true;
+            assert!(selection.verify_source(project, &root).is_err());
+            assert!(
+                selection
+                    .verify_applied_source(project, &root, &[], &[], &BTreeMap::new())
+                    .is_err()
+            );
+            fs::remove_file(project.join(path)).unwrap();
+        }
+        fs::write(project.join("Result-old.md"), "unrelated").unwrap();
+        selection.verify_source(project, &root).unwrap();
+        selection
+            .verify_applied_source(project, &root, &[], &[], &BTreeMap::new())
+            .unwrap();
     }
 
     #[test]

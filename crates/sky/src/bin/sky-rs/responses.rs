@@ -332,6 +332,13 @@ impl Conversation {
                 // An incomplete function call cannot be executed or replayed.
                 _ if length => {}
                 Some("function_call") => {
+                    // Older gateways omit the item status. A terminal envelope
+                    // cannot make an explicitly unfinished call safe to dispatch.
+                    if let Some(status) = item.get("status")
+                        && status.as_str() != Some("completed")
+                    {
+                        return Err(502);
+                    }
                     if !is_null_missing(item, "namespace")
                         && item.get("namespace").and_then(JsonValue::as_str) != Some(NAMESPACE)
                     {
@@ -998,6 +1005,33 @@ mod audit_request_tests {
             ),
             ("messages", JsonValue::Array(messages)),
         ])
+    }
+
+    #[test]
+    fn completed_envelope_requires_complete_tool_items_when_status_is_present() {
+        for (status, accepted) in [
+            ("", true),
+            (r#","status":"completed""#, true),
+            (r#","status":"incomplete""#, false),
+            (r#","status":"in_progress""#, false),
+            (r#","status":"failed""#, false),
+        ] {
+            let mut adapter = Conversation::default();
+            let (_, history) = adapter.request(&worker(vec![])).unwrap();
+            let result = parse(&format!(
+                r#"{{"status":"completed","output":[{{"type":"function_call","name":"read","call_id":"c","arguments":"{{}}"{status}}}]}}"#
+            ));
+            let wire = adapter.completion(&result, false, history, "fixture-secret");
+            if accepted {
+                assert!(
+                    String::from_utf8(wire.unwrap())
+                        .unwrap()
+                        .contains("tool_calls")
+                );
+            } else {
+                assert_eq!(wire.unwrap_err(), 502);
+            }
+        }
     }
 
     #[test]

@@ -57,6 +57,9 @@ class PrepareTests(unittest.TestCase):
                 self.assertEqual(review.prepare(17, SHA, output, root=tmp), 5)
             self.assertEqual(output.read_bytes(), b"patch")
             self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+            statuses = [call for call in calls if call[0] == "status"]
+            self.assertEqual(len(statuses), 3)
+            self.assertTrue(all("--ignore-submodules=none" in call for call in statuses))
             fetch = next(call for call in calls if call[0] == "fetch")
             self.assertIn("--no-recurse-submodules", fetch)
             self.assertIn("--refmap=", fetch)
@@ -67,6 +70,14 @@ class PrepareTests(unittest.TestCase):
             self.assertIn(("update-ref", "-d", temp_ref), calls)
             self.assertIn(("merge-base", SHA, SHA), calls)
             diff.assert_called_once_with(Path(tmp), SHA, SHA, review.DEFAULT_MAX_BYTES)
+
+    def test_checkout_name_preserves_trailing_space(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "project "
+            fake = self.fake_git(str(root) + "\n", [])
+            with patch.object(review, "git", side_effect=fake), patch.object(review, "diff_bytes", return_value=b"patch") as diff:
+                review.prepare(1, SHA, Path(tmp) / "out", root=root)
+            diff.assert_called_once_with(root, SHA, SHA, review.DEFAULT_MAX_BYTES)
 
     def test_mocks_reject_bad_sha_dirty_checkout_and_mergebase(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -142,6 +153,32 @@ class PrepareTests(unittest.TestCase):
                 review.prepare(17, pr_sha, overflow, max_bytes=1, root=repo)
             self.assertFalse(overflow.exists())
             assert_refs_removed()
+
+    @unittest.skipUnless(shutil.which("git"), "git unavailable")
+    def test_gitlink_only_diff_ignores_local_display_preferences(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                     "-c", "commit.gpgsign=false", *args], cwd=repo, timeout=review.COMMAND_TIMEOUT,
+                ).decode().strip()
+
+            git("init", "-q")
+            git("commit", "-qm", "base", "--allow-empty")
+            refs = []
+            for name in ("before", "after"):
+                sha = git("rev-parse", "HEAD")
+                git("update-index", "--add", "--cacheinfo", f"160000,{sha},module")
+                git("commit", "-qm", name)
+                refs.append(git("rev-parse", "HEAD"))
+            git("config", "diff.ignoreSubmodules", "none")
+            expected = review.diff_bytes(repo, *refs, review.DEFAULT_MAX_BYTES)
+            self.assertIn(b"Subproject commit", expected)
+            git("config", "diff.ignoreSubmodules", "all")
+            git("config", "diff.submodule", "log")
+            self.assertEqual(review.diff_bytes(repo, *refs, review.DEFAULT_MAX_BYTES), expected)
 
     def test_validates_bounds_and_positive_pr(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -29,6 +29,7 @@ def git(root, *args, check=True):
 
 def diff_bytes(root, local_head, fetched_sha, limit):
     command = ["git", "diff", "--no-ext-diff", "--no-textconv", "--binary",
+               "--ignore-submodules=none", "--submodule=short",
                f"{local_head}...{fetched_sha}"]
     process = subprocess.Popen(command, cwd=root, stdout=subprocess.PIPE,
                                stderr=subprocess.DEVNULL, start_new_session=os.name == "posix")
@@ -80,8 +81,8 @@ def prepare(pr_number, expected_sha, output, max_bytes=DEFAULT_MAX_BYTES, root=N
     top = git(root, "rev-parse", "--show-toplevel")
     if top.returncode:
         raise ValueError("run this from a trusted Git checkout")
-    root = Path(top.stdout.decode().strip())
-    status = git(root, "status", "--porcelain", "--untracked-files=all")
+    root = Path(os.fsdecode(top.stdout.removesuffix(b"\n")))
+    status = git(root, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none")
     if status.returncode or status.stdout:
         raise ValueError("checkout must be clean, including untracked files")
     local_head = git(root, "rev-parse", "--verify", "HEAD").stdout.decode().strip()
@@ -95,7 +96,7 @@ def prepare(pr_number, expected_sha, output, max_bytes=DEFAULT_MAX_BYTES, root=N
             raise ValueError("fetched PR head does not match the pinned expected SHA")
         if git(root, "rev-parse", "--verify", "HEAD").stdout.decode().strip() != local_head:
             raise ValueError("local HEAD changed during fetch")
-        status = git(root, "status", "--porcelain", "--untracked-files=all")
+        status = git(root, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none")
         if status.returncode or status.stdout:
             raise ValueError("checkout became dirty during fetch")
         if git(root, "merge-base", local_head, fetched_sha, check=False).returncode:
@@ -103,7 +104,7 @@ def prepare(pr_number, expected_sha, output, max_bytes=DEFAULT_MAX_BYTES, root=N
         data = diff_bytes(root, local_head, fetched_sha, max_bytes)
         if git(root, "rev-parse", "--verify", "HEAD").stdout.decode().strip() != local_head:
             raise ValueError("local HEAD changed during diff")
-        status = git(root, "status", "--porcelain", "--untracked-files=all")
+        status = git(root, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none")
         if status.returncode or status.stdout:
             raise ValueError("checkout became dirty during diff")
         # O_EXCL prevents replacement races; fchmod makes the intended mode independent of umask.
