@@ -1801,8 +1801,10 @@ unsafe extern "C" {
     fn flock(fd: c_int, operation: c_int) -> c_int;
 }
 
+/// A non-blocking exclusive lease on an opened project directory.
 #[derive(Debug)]
-pub(crate) struct ApplyLock {
+#[must_use = "hold the lock through publication and any rollback"]
+pub struct ApplyLock {
     file: File,
 }
 
@@ -1816,7 +1818,8 @@ impl Drop for ApplyLock {
 }
 
 impl Root {
-    pub(crate) fn lock_apply(&self) -> Result<ApplyLock, String> {
+    /// Serialize source publication across the CLI and approval-based applies.
+    pub fn lock_apply(&self) -> Result<ApplyLock, String> {
         self.verify_visible_root()?;
 
         let dot = CString::new(".").map_err(|e| e.to_string())?;

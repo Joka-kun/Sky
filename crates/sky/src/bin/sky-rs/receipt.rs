@@ -280,6 +280,10 @@ pub fn apply(
 ) -> Result<(), String> {
     let Scope { writable, creates } = scope;
     let root = Root::open(project)?;
+    // Share the approval engine's project lease through preflight,
+    // publication, readback and any compensation on failure.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let _guard = root.lock_apply()?;
 
     // Python creates run/originals before any publication and keeps it as the
     // crash-recovery evidence area. Backup files themselves are owner-only.
@@ -768,50 +772,71 @@ mod tests {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn cancellation_before_publication_preserves_deleted_and_created_paths() {
-        for external in [false, true] {
-            let temp = crate::util::TempDir::new().unwrap();
-            let project = temp.path().join("project");
-            let run = temp.path().join("run");
-            let state = run.join("state");
-            let workspace = state.join("prepared/workspace");
-            fs::create_dir_all(&workspace).unwrap();
-            fs::create_dir(&project).unwrap();
-            fs::write(project.join("a.txt"), b"keep me").unwrap();
-            let selection = crate::selection::select(&project, None).unwrap();
-            crate::util::write_new(&workspace.join("b.txt"), b"new", 0o644).unwrap();
-            let digest = sky::sha256::hex(b"new");
-            fs::write(
-                state.join("VERIFIED-CANDIDATE.json"),
-                format!(r#"{{"revision":"r","files":{{"b.txt":"{digest}"}},"directories":[]}}"#),
-            )
-            .unwrap();
-            let receipt = load(&state).unwrap();
-            let scope = Scope {
-                writable: vec!["a.txt".into(), "b.txt".into()],
-                creates: vec!["b.txt".into()],
-            };
-            let candidates = receipt.capture(&workspace, &scope.writable).unwrap();
-            // The plan only appears after backups, so the external marker
-            // deterministically models cancellation during preparation.
-            let plan = run.join("APPLY-PLAN.json");
-            if !external {
-                fs::write(run.join("cancel"), b"1").unwrap();
-            }
-            let result = apply(
-                &project,
-                &run,
-                &candidates,
-                &selection,
-                &receipt,
-                &scope,
-                external.then_some(plan.as_path()),
-            );
-            assert_eq!(result.unwrap_err(), "CANCELLED");
-            assert!(plan.exists());
-            assert!(!run.join("APPLY-STATUS.json").exists());
-            assert_eq!(fs::read(project.join("a.txt")).unwrap(), b"keep me");
-            assert!(!project.join("b.txt").exists());
+        check_interrupted_apply("internal");
+        check_interrupted_apply("external");
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn cli_apply_respects_the_project_transaction_lock() {
+        check_interrupted_apply("locked");
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn check_interrupted_apply(reason: &str) {
+        let temp = crate::util::TempDir::new().unwrap();
+        let project = temp.path().join("project");
+        let run = temp.path().join("run");
+        let state = run.join("state");
+        let workspace = state.join("prepared/workspace");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::create_dir(&project).unwrap();
+        fs::write(project.join("a.txt"), b"keep me").unwrap();
+        let selection = crate::selection::select(&project, None).unwrap();
+        crate::util::write_new(&workspace.join("b.txt"), b"new", 0o644).unwrap();
+        let digest = sky::sha256::hex(b"new");
+        fs::write(
+            state.join("VERIFIED-CANDIDATE.json"),
+            format!(r#"{{"revision":"r","files":{{"b.txt":"{digest}"}},"directories":[]}}"#),
+        )
+        .unwrap();
+        let receipt = load(&state).unwrap();
+        let scope = Scope {
+            writable: vec!["a.txt".into(), "b.txt".into()],
+            creates: vec!["b.txt".into()],
+        };
+        let candidates = receipt.capture(&workspace, &scope.writable).unwrap();
+        // The plan only appears after backups, so the external marker
+        // deterministically models cancellation during preparation.
+        let plan = run.join("APPLY-PLAN.json");
+        let _guard = if reason == "locked" {
+            Some(Root::open(&project).unwrap().lock_apply().unwrap())
+        } else {
+            None
+        };
+        if reason == "internal" {
+            fs::write(run.join("cancel"), b"1").unwrap();
         }
+        let result = apply(
+            &project,
+            &run,
+            &candidates,
+            &selection,
+            &receipt,
+            &scope,
+            (reason == "external").then_some(plan.as_path()),
+        );
+        let error = result.unwrap_err();
+        if reason == "locked" {
+            assert!(error.contains("failed to acquire lock"), "{error}");
+            assert!(!plan.exists());
+        } else {
+            assert_eq!(error, "CANCELLED");
+            assert!(plan.exists());
+        }
+        assert!(!run.join("APPLY-STATUS.json").exists());
+        assert_eq!(fs::read(project.join("a.txt")).unwrap(), b"keep me");
+        assert!(!project.join("b.txt").exists());
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
