@@ -140,6 +140,10 @@ impl ConfigFile {
     }
 
     pub fn to_json_value(&self) -> JsonValue {
+        self.worker_json(false)
+    }
+
+    fn worker_json(&self, prefix_requested: bool) -> JsonValue {
         let mut value = obj(vec![
             ("base_url", s(self.base_url.clone())),
             ("model", s(self.model.clone())),
@@ -150,7 +154,10 @@ impl ConfigFile {
                 "economy",
                 obj(vec![
                     ("selective_inputs", JsonValue::Bool(true)),
-                    ("prefill_sources", JsonValue::Bool(true)),
+                    (
+                        "prefill_sources",
+                        JsonValue::Bool(cfg!(feature = "standalone-client") && !prefix_requested),
+                    ),
                     ("prefill_references", JsonValue::Bool(false)),
                     ("lazy_tools", JsonValue::Bool(true)),
                     ("compact_inputs", JsonValue::Bool(true)),
@@ -166,7 +173,10 @@ impl ConfigFile {
     }
 
     pub fn text(&self) -> String {
-        sky::json::stringify(&self.to_json_value())
+        // An explicit prefix selects the existing single-file path. Do not
+        // pre-read a different file if that path is outside this task's scope.
+        // Leave the saved setup independent of the current session.
+        sky::json::stringify(&self.worker_json(std::env::var_os("SKY_PREFIX_READ").is_some()))
     }
 }
 
@@ -1300,6 +1310,35 @@ mod tests {
         let mut opts = Opts::default();
         opts.flags.insert("chatgpt".into());
         assert!(create_config(&opts).unwrap().chatgpt);
+    }
+
+    #[test]
+    fn generated_prefill_is_enabled_only_for_the_standalone_client() {
+        let mut opts = Opts::default();
+        opts.values.insert("model".into(), vec!["m".into()]);
+        opts.values
+            .insert("base-url".into(), vec!["http://127.0.0.1:1/v1".into()]);
+        let config = create_config(&opts).unwrap();
+        let value = config.to_json_value();
+        assert_eq!(
+            value
+                .get("economy")
+                .and_then(|v| v.get("prefill_sources"))
+                .and_then(JsonValue::as_bool),
+            Some(cfg!(feature = "standalone-client"))
+        );
+        let worker = sky::json::parse(&config.text()).unwrap();
+        assert_eq!(
+            worker
+                .get("economy")
+                .and_then(|v| v.get("prefill_sources"))
+                .and_then(JsonValue::as_bool),
+            Some(
+                cfg!(feature = "standalone-client")
+                    && std::env::var_os("SKY_PREFIX_READ").is_none()
+            )
+        );
+        sky::model_client::Config::parse(&config.text()).unwrap();
     }
 
     #[test]

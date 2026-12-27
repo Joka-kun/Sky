@@ -90,7 +90,8 @@ fn failure_next_step_guides_terminal_and_budget_failures_without_leaking_output(
         "TURN_BUDGET_EXCEEDED",
         "TOOL_BUDGET_EXCEEDED",
     ] {
-        let hint = recovery_hint(code, &JsonValue::Null).unwrap_or_else(|| panic!("missing hint for {code}"));
+        let hint = recovery_hint(code, &JsonValue::Null)
+            .unwrap_or_else(|| panic!("missing hint for {code}"));
         assert!(!hint.trim().is_empty());
     }
     assert_eq!(recovery_hint("UNKNOWN_ERROR", &JsonValue::Null), None);
