@@ -5,6 +5,29 @@
 use super::*;
 
 #[test]
+fn interrupted_wsl_create_needs_positive_cleanup_evidence() {
+    let until = Instant::now() + Duration::from_secs(15);
+    let mut replies = [Vec::new(), b"owned\n".to_vec()].into_iter();
+    let ids = cleanup_listing(true, until, |deadline| {
+        assert!(deadline < until);
+        Ok(replies.next().unwrap())
+    })
+    .unwrap();
+    assert_eq!(ids, b"owned\n");
+    assert!(
+        cleanup_listing(true, Instant::now() + Duration::from_secs(5), |_| Ok(
+            vec![]
+        ))
+        .is_err()
+    );
+    assert!(
+        cleanup_listing(false, until, |_| Ok(vec![]))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn podman_stopped_requires_a_completed_matching_exit_receipt() {
     let receipt = r#"{"Id":"owned","State":{"Status":"stopped","Running":false,"OOMKilled":false,"Error":"","ExitCode":42,"FinishedAt":"2026-12-09T06:54:25.750157773+03:00"}}"#;
     let check = |engine, id, attached, document: &str| {

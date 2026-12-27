@@ -549,7 +549,7 @@ engine options:
   --project DIR                bind an approved container image to one project
                                on an already configured OCI installation
   --pull-image                 pull the immutable image
-  --engine-endpoint ENDPOINT   local engine socket/pipe
+  --engine-endpoint ENDPOINT   local socket/pipe, or wsl://DISTRO for Docker in WSL2 on Windows
   --python PATH                Python used by host/native checks
 "#
         }

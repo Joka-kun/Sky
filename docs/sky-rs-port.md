@@ -155,9 +155,34 @@ On Linux you can also use Podman, or connect the worker to an API provider. Supp
 "$SKY" doctor
 ```
 
-`PINNED_IMAGE` must be `repository@sha256:<digest>` to pull; an already installed `sha256:<image-id>` works without `--pull-image`. Podman and macOS container users must also pass `--engine-endpoint unix:///absolute/path/to/socket`. Windows uses the Docker Desktop Linux engine pipe. Runtime checks use a disposable container and a streamed workspace archive, not a host bind mount. Networked `prepare-image` and privileged `prepare-engine --install-engine` are separate **operator-only** actions; neither runs on behalf of the worker. `--engine host` is not a sandbox: use it explicitly only for trusted checks.
+`PINNED_IMAGE` must be `repository@sha256:<digest>` to pull; an already installed `sha256:<image-id>` works without `--pull-image`. Podman and macOS container users must also pass `--engine-endpoint unix:///absolute/path/to/socket`. Windows defaults to the Docker Desktop Linux engine pipe. To use the Linux CLI in a selected distribution, see [Docker in WSL2](#docker-in-wsl2). Runtime checks use a disposable container and a streamed workspace archive, not a host bind mount. Networked `prepare-image` and privileged `prepare-engine --install-engine` are separate **operator-only** actions; neither runs on behalf of the worker. `--engine host` is not a sandbox: use it explicitly only for trusted checks.
 
 On Windows, pull the pinned image in a PowerShell session that has access to Docker Desktop. Once `docker image inspect` finds it, pass the same image reference to `setup --engine docker --image … --chatgpt`. This also works for remote sessions where Docker's credential helper cannot open the interactive user's registry credentials.
+
+### Docker in WSL2
+
+This option requires a native Windows build whose `setup --help` lists `wsl://DISTRO`. Start with a fresh Sky prefix. In a trusted WSL2 distribution, the default Linux user must be able to run `/usr/bin/docker` against `/var/run/docker.sock` without a password prompt. Check the exact distribution name in PowerShell. Use 1–128 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit.
+
+```powershell
+wsl.exe --list --verbose
+$distro = 'Ubuntu'
+$image = 'docker.io/library/python@sha256:e123d49d13f666b842ae2b925bf30703910481c67c89edc0a6b42e09d2b2168d'
+wsl.exe --distribution $distro --cd / --exec /usr/bin/docker --host unix:///var/run/docker.sock info
+if ($LASTEXITCODE -ne 0) { throw 'Check the Linux Docker service and socket permissions.' }
+& $sky setup --engine docker --engine-endpoint "wsl://$distro" --image $image --pull-image --chatgpt
+if ($LASTEXITCODE -eq 0) { & $sky doctor }
+```
+
+Check for `wsl_distribution`, `docker_available: true` and `container_cleanup_verified: true` in the doctor output. Sky starts the system `wsl.exe` with the selected distribution and a fixed Linux CLI path. It clears the Docker environment and uses the local Unix socket. It does not open a TCP port or fall back to another distribution, Docker Desktop or host checks. The provider and MCP server stay on Windows. The check container receives the selected files through a TAR stream.
+
+For a private image, pull it inside the distribution first, then omit `--pull-image`. Build custom images inside that distribution as well. The Windows `prepare-image` command cannot pass a Windows build directory to this endpoint. Use `verify-image` and [bind a pinned image to the project](#project-images) as usual. The distribution, its Docker CLI and the daemon are trusted parts of the installation.
+
+To run the optional integration test from the source tree, choose a profile with Python 3 in its pinned image. The test runs concurrent disposable containers and checks a binary input, output channels, a nonzero exit, cancellation, timeout and cleanup.
+
+```powershell
+$env:SKY_WSL_TEST_PROFILE = Join-Path $prefix 'runtime\engine.json'
+cargo test --locked --manifest-path crates/sky/Cargo.toml --features standalone-client --test windows_wsl -- --ignored
+```
 
 ### Antigravity CLI worker (experimental)
 

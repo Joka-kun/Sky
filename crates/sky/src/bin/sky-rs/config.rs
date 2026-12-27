@@ -763,18 +763,6 @@ fn setup_with_catalog(
 
     let engine_name = container.unwrap_or(if native { "native_macos" } else { "host" });
     let engine_doc = if let Some(kind) = container {
-        let binary = engine::find_executable(if cfg!(windows) {
-            if kind == "docker" {
-                "docker.exe"
-            } else {
-                "podman.exe"
-            }
-        } else {
-            kind
-        })
-        .ok_or("Container CLI not installed")?
-        .canonicalize()
-        .map_err(|e| e.to_string())?;
         let endpoint = opts
             .one("engine-endpoint")
             .or_else(|| {
@@ -787,6 +775,13 @@ fn setup_with_catalog(
                 }
             })
             .ok_or("Specify --engine-endpoint unix:///absolute/path/to/local/socket")?;
+        let binary = match sky::container_engine::wsl_launcher(kind, endpoint)? {
+            Some(system_wsl) => system_wsl,
+            None => engine::find_executable(kind)
+                .ok_or("Container CLI not installed")?
+                .canonicalize()
+                .map_err(|e| e.to_string())?,
+        };
         let image = opts
             .one("image")
             .ok_or("Container setup requires --image repository@sha256:digest")?;
@@ -889,7 +884,7 @@ fn setup_with_catalog(
         return Err(err);
     }
 
-    Ok(obj(vec![
+    let mut result = obj(vec![
         ("ok", JsonValue::Bool(true)),
         ("version", s(VERSION)),
         ("configured", JsonValue::Bool(true)),
@@ -902,7 +897,15 @@ fn setup_with_catalog(
             JsonValue::Bool(container == Some("docker")),
         ),
         ("credentials_saved", JsonValue::Bool(saved)),
-    ]))
+    ]);
+    if let Some(name) = engine_doc
+        .get("endpoint")
+        .and_then(JsonValue::as_str)
+        .and_then(|v| v.strip_prefix("wsl://"))
+    {
+        util::set_field(&mut result, "wsl_distribution", s(name));
+    }
+    Ok(result)
 }
 
 pub(super) fn report_run_disk(out: &mut JsonValue, free: Option<u64>) -> bool {
@@ -1015,7 +1018,7 @@ pub fn doctor(base: &Path, opts: &Opts) -> Result<(JsonValue, i32), String> {
         Some(proj) => engine::resolve_oci_profile(base, proj)?,
         None => base.join("runtime/engine.json"),
     };
-    let resolved_image = engine::profile_image_id(&oci_profile);
+    let (resolved_image, distro) = engine::profile_details(&oci_profile).unwrap_or_default();
     let project_images = engine::project_bindings(base)?;
     let controller = config.provider_name == "controller";
     let agent = config.provider_name == "antigravity";
@@ -1075,6 +1078,10 @@ pub fn doctor(base: &Path, opts: &Opts) -> Result<(JsonValue, i32), String> {
     }
     let mut ok = report_run_disk(&mut out, util::available_space(base).ok());
     let selected = installed.as_deref().unwrap_or("");
+    if let Some(name) = &distro {
+        util::set_field(&mut out, "wsl_distribution", s(name));
+        util::set_field(&mut out, "docker_available", JsonValue::Bool(false));
+    }
     if cfg!(windows) && agent && selected == "host" {
         // No interpreter or external program is allowed for acceptance.
         util::set_field(&mut out, "check_mode", s("builtin_only"));
@@ -1088,6 +1095,9 @@ pub fn doctor(base: &Path, opts: &Opts) -> Result<(JsonValue, i32), String> {
         ok = false;
         util::set_field(&mut out, "engine_error", s(error));
     } else if matches!(selected, "podman" | "docker") {
+        if distro.is_some() {
+            util::set_field(&mut out, "docker_available", JsonValue::Bool(true));
+        }
         util::set_field(
             &mut out,
             "container_cleanup_verified",

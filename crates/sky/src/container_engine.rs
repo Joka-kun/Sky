@@ -207,6 +207,26 @@ fn validate_image_shape(image: Option<&crate::json::JsonValue>) -> Result<Vec<St
     Ok(env)
 }
 
+#[cfg(any(windows, test))]
+mod wsl;
+
+/// Resolve the operator's opt-in endpoint before looking for a Windows Docker CLI.
+pub fn wsl_launcher(kind: &str, endpoint: &str) -> Result<Option<PathBuf>, String> {
+    if !endpoint.starts_with("wsl://") {
+        return Ok(None);
+    }
+    #[cfg(windows)]
+    {
+        wsl::distribution(kind, endpoint)?;
+        wsl::system_binary().map(Some)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = kind;
+        Err("wsl:// endpoints require native Windows Sky and Docker in WSL2".into())
+    }
+}
+
 pub struct Engine {
     binary: PathBuf,
     endpoint: String,
@@ -214,7 +234,15 @@ pub struct Engine {
 }
 
 impl Engine {
+    pub fn wsl_distribution(&self) -> Option<&str> {
+        self.endpoint.strip_prefix("wsl://")
+    }
+
     pub fn command(&self) -> Command {
+        #[cfg(windows)]
+        if let Some(name) = self.wsl_distribution() {
+            return wsl::docker(&self.binary, name);
+        }
         let mut cmd = Command::new(&self.binary);
         cmd.env_clear();
         for name in [
@@ -239,6 +267,20 @@ impl Engine {
     }
 
     pub fn load(doc: &crate::json::JsonValue) -> Result<Self, String> {
+        let engine = Self::parse(doc)?;
+        #[cfg(windows)]
+        if let Some(name) = engine.wsl_distribution() {
+            wsl::verify(
+                &engine.binary,
+                name,
+                Instant::now() + Duration::from_secs(15),
+                &AtomicBool::new(false),
+            )?;
+        }
+        Ok(engine)
+    }
+
+    fn parse(doc: &crate::json::JsonValue) -> Result<Self, String> {
         let kind = doc
             .get("engine")
             .and_then(|v| v.as_str())
@@ -276,8 +318,12 @@ impl Engine {
             }
         }
         #[cfg(windows)]
-        if endpoint != "npipe:////./pipe/dockerDesktopLinuxEngine" || kind != "docker" {
-            return Err("Windows requires the Docker Desktop Linux engine pipe".into());
+        if let Some(launcher) = wsl_launcher(kind, endpoint)? {
+            if binary != launcher {
+                return Err("The WSL endpoint requires the system wsl.exe".into());
+            }
+        } else if endpoint != "npipe:////./pipe/dockerDesktopLinuxEngine" || kind != "docker" {
+            return Err("Windows requires the Docker Desktop Linux engine pipe or an explicit wsl://DISTRO Docker endpoint".into());
         }
         Ok(Self {
             binary,
@@ -950,6 +996,9 @@ fn cli_command(engine: &Engine, home: &Path) -> Command {
     // at artifact-local scratch exactly like the Python transport's cli_env,
     // use a fixed minimal PATH, and keep XDG_RUNTIME_DIR for rootless Podman.
     let mut cmd = engine.command();
+    if engine.wsl_distribution().is_some() {
+        return cmd;
+    }
     cmd.env("HOME", home);
     #[cfg(unix)]
     {
@@ -1053,6 +1102,28 @@ pub fn execute_profile(
     execute_profile_mode(row, paths, cancel, deadline, file, false)
 }
 
+// Killing wsl.exe can leave a Linux create request in flight. An empty first
+// listing cannot prove absence. Keep the owner filter for every query, reserve
+// time for removal, and report ambiguity if the result never arrives.
+fn cleanup_listing(
+    wsl_create_interrupted: bool,
+    until: Instant,
+    mut query: impl FnMut(Instant) -> Result<Vec<u8>, String>,
+) -> Result<Vec<u8>, String> {
+    if !wsl_create_interrupted {
+        return query(until);
+    }
+    let cutoff = until - Duration::from_secs(5);
+    while Instant::now() < cutoff {
+        let ids = query(cutoff)?;
+        if !ids.trim_ascii().is_empty() {
+            return Ok(ids);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Err("Cannot confirm cleanup after interrupted WSL container creation".into())
+}
+
 fn execute_profile_mode(
     row: &PolicyRow,
     paths: &CommandPaths,
@@ -1078,7 +1149,7 @@ fn execute_profile_mode(
     let profile = crate::contract::read_control_file(file)?;
     let doc: crate::json::JsonValue =
         crate::json::parse_control(&profile).map_err(|_| "Invalid OCI profile")?;
-    let engine = Engine::load(&doc)?;
+    let engine = Engine::parse(&doc)?;
     let id = doc
         .get("image_id")
         .and_then(|v| v.as_str())
@@ -1146,7 +1217,12 @@ fn execute_profile_mode(
         }
     };
     let mut creation_attempted = false;
+    let mut wsl_create_interrupted = false;
     let mut run = || -> Result<Outcome, String> {
+        #[cfg(windows)]
+        if let Some(name) = engine.wsl_distribution() {
+            wsl::verify(&engine.binary, name, op_end, cancel)?;
+        }
         let archive = if probe_executables {
             Vec::new()
         } else {
@@ -1204,7 +1280,9 @@ fn execute_profile_mode(
 
         check_budget()?;
         creation_attempted = true;
-        let created = run_capture(cli_command(&engine, cli_home), &create, op_end, cancel)?;
+        let created = run_capture(cli_command(&engine, cli_home), &create, op_end, cancel);
+        wsl_create_interrupted = created.is_err() && engine.wsl_distribution().is_some();
+        let created = created?;
         if !created.status.success() {
             return Err("OCI create failed".into());
         }
@@ -1319,22 +1397,21 @@ fn execute_profile_mode(
         if !creation_attempted {
             return Ok(());
         }
-        let list = run_capture(
-            cli_command(&engine, cli_home),
-            &args(&[
-                "ps",
-                "-aq",
-                "--no-trunc",
-                "--filter",
-                &format!("label=sky.owner={owner}"),
-            ]),
-            until,
-            &clean,
-        )?;
-        if !list.status.success() {
-            return Err("Cannot confirm OCI cleanup".into());
-        }
-        for cid in std::str::from_utf8(&list.out)
+        let query = args(&[
+            "ps",
+            "-aq",
+            "--no-trunc",
+            "--filter",
+            &format!("label=sky.owner={owner}"),
+        ]);
+        let ids = cleanup_listing(wsl_create_interrupted, until, |limit| {
+            let list = run_capture(cli_command(&engine, cli_home), &query, limit, &clean)?;
+            if !list.status.success() {
+                return Err("Cannot confirm OCI cleanup".into());
+            }
+            Ok(list.out)
+        })?;
+        for cid in std::str::from_utf8(&ids)
             .map_err(|_| "Invalid cleanup response")?
             .lines()
         {

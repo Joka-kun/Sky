@@ -198,12 +198,19 @@ pub fn resolve_oci_profile(base: &Path, canonical_project: &Path) -> Result<Path
 
 /// Reads `image_id` from an OCI profile JSON file, if present.
 pub fn profile_image_id(profile: &Path) -> Option<String> {
+    profile_details(profile)?.0
+}
+
+/// Read both diagnostic fields from the same bounded OCI profile snapshot.
+pub fn profile_details(profile: &Path) -> Option<(Option<String>, Option<String>)> {
     let text = sky::contract::read_control_file(profile).ok()?;
     let value = sky::json::parse_control(&text).ok()?;
-    value
-        .get("image_id")
-        .and_then(sky::json::JsonValue::as_str)
-        .map(str::to_string)
+    let field = |key| value.get(key).and_then(sky::json::JsonValue::as_str);
+    let distro = field("endpoint").and_then(|v| v.strip_prefix("wsl://"));
+    Some((
+        field("image_id").map(str::to_owned),
+        distro.map(str::to_owned),
+    ))
 }
 
 /// Lists operator-bound `(project, image_id)` entries sorted by project path.
