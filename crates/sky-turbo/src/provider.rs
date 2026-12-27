@@ -7,13 +7,44 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+// Allow a slow gateway to return its terminal response and usage before
+// the client gives up. This bounds idle reads, not the whole worker job.
+fn resolve_read_timeout(value: Option<&str>) -> Duration {
+    let secs = value
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|n| (1..=600).contains(n))
+        .unwrap_or(310);
+    Duration::from_secs(secs)
+}
+
+pub(crate) fn provider_read_timeout() -> Duration {
+    resolve_read_timeout(
+        std::env::var("SKY_PROVIDER_READ_TIMEOUT_SECS")
+            .ok()
+            .as_deref(),
+    )
+}
+
+#[test]
+fn slow_provider_read_budget_is_bounded_and_configurable() {
+    for invalid in [None, Some("0"), Some("601"), Some("not a number")] {
+        assert_eq!(resolve_read_timeout(invalid).as_secs(), 310);
+    }
+    for secs in [1, 240, 600] {
+        assert_eq!(
+            resolve_read_timeout(Some(&secs.to_string())).as_secs(),
+            secs
+        );
+    }
+}
+
 fn shared_agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
         ureq::AgentBuilder::new()
             .redirects(0)
             .timeout_connect(Duration::from_secs(10))
-            .timeout_read(Duration::from_secs(240))
+            .timeout_read(provider_read_timeout())
             .build()
     })
 }

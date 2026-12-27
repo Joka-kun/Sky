@@ -14,7 +14,7 @@ fn shared_http_agent() -> &'static ureq::Agent {
         ureq::AgentBuilder::new()
             .redirects(0)
             .timeout_connect(Duration::from_secs(10))
-            .timeout_read(Duration::from_secs(240))
+            .timeout_read(crate::provider::provider_read_timeout())
             .build()
     })
 }
