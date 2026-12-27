@@ -124,7 +124,27 @@ impl Session<'_> {
             None
         };
 
-        self.append_feedback(partial_msg, feedback_msg)?;
+        // A reasoning-only length stop has not executed a tool. If the
+        // normal tail crowds out the correction, retry the atomic append
+        // with a smaller authentic suffix. No extra model call or budget.
+        // Never elide visible text, tool results or committed evidence.
+        match self.append_feedback(partial_msg, feedback_msg.clone()) {
+            Err(error)
+                if error == CONTEXT_LIMIT
+                    && is_output_limit
+                    && previous.content.as_deref().is_none_or(str::is_empty)
+                    && let Some(reasoning) = previous.reasoning_content.as_deref()
+                    && let std::borrow::Cow::Owned(tail) = bounded_reasoning(reasoning, 1024) =>
+            {
+                let partial = JsonValue::Object(vec![
+                    ("role".into(), JsonValue::String("assistant".into())),
+                    ("content".into(), JsonValue::Null),
+                    ("reasoning_content".into(), JsonValue::String(tail)),
+                ]);
+                self.append_feedback(Some(partial), feedback_msg)?;
+            }
+            result => result?,
+        }
         self.corrections.invalid += 1;
         Ok(Next::Retry)
     }
