@@ -231,6 +231,7 @@ mod tests {
                 max_context_bytes: 4096,
             },
             submission: Submission::Delegation,
+            initial_messages: messages.as_array().unwrap().len(),
             messages,
             turns: vec![],
             used_calls: 0,
