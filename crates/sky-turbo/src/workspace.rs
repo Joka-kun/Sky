@@ -332,19 +332,33 @@ pub fn read_scoped(
     let Ok(text) = std::str::from_utf8(&raw) else {
         return Ok(format_binary_hex_page(&raw, start_line, end_line));
     };
-    let lines: Vec<&str> = text.lines().collect();
-    let total = lines.len();
-    let s = if start_line == 0 { 1 } else { start_line };
-    let e = if end_line == 0 || end_line > total {
-        total
-    } else {
-        end_line
-    };
+    // A broad read must leave room for the rest of the conversation. Page
+    // by whole lines; a single pathological line gets a marked UTF-8 excerpt.
+    let limit = (ws.contract.max_context_bytes / 3).clamp(128, 32768);
     let mut out = String::new();
-    if s <= e && total > 0 {
-        for (idx, line) in lines.iter().enumerate().take(e).skip(s - 1) {
-            out.push_str(&format!("{}| {line}\n", idx + 1));
+    for (index, line) in text.lines().enumerate().skip(start_line.saturating_sub(1)) {
+        let n = index + 1;
+        if end_line != 0 && n > end_line {
+            break;
         }
+        let prefix = format!("{n}| ");
+        if out.len() + prefix.len() + line.len() + 1 > limit {
+            if out.is_empty() {
+                let cutoff = line.floor_char_boundary(limit - prefix.len());
+                out.push_str(&prefix);
+                out.push_str(&line[..cutoff]);
+                out.push_str(" … [line truncated]\n");
+                if end_line == 0 || end_line > n {
+                    out.push_str(&format!("next={}\n", n + 1));
+                }
+            } else {
+                out.push_str(&format!("next={n}\n"));
+            }
+            break;
+        }
+        out.push_str(&prefix);
+        out.push_str(line);
+        out.push('\n');
     }
     Ok(out)
 }

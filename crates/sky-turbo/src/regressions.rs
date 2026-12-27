@@ -1031,3 +1031,38 @@ fn retained_reasoning_counts_towards_context_before_another_call() {
     assert_eq!(r.error_code.as_deref(), Some("CONTEXT_BUDGET_EXCEEDED"));
     assert_eq!(r.usage.attempts, 1);
 }
+
+#[test]
+fn oversized_text_reads_preserve_utf8_and_offer_a_continuation() {
+    let f = Fixture::new();
+    let mut c = f.contract("page");
+    c.read_paths.push("large.csv".into());
+    c.max_context_bytes = 12000;
+    let data = (1..=20000)
+        .map(|i| format!("{i},музыка\n"))
+        .collect::<String>();
+    fs::write(f.project.join("large.csv"), data).unwrap();
+    let ws = prepare_workspace(&c, &f.root.join("runs")).unwrap();
+    let first = read_scoped(&ws, "large.csv", 0, 0).unwrap();
+    assert!(first.len() < 6000);
+    let next = first
+        .lines()
+        .last()
+        .unwrap()
+        .strip_prefix("next=")
+        .unwrap()
+        .parse::<usize>()
+        .unwrap();
+    assert!(first.contains(&format!("{}| {},музыка\n", next - 1, next - 1)));
+    assert_eq!(
+        read_scoped(&ws, "large.csv", next, next).unwrap(),
+        format!("{next}| {next},музыка\n")
+    );
+    assert_eq!(
+        read_scoped(&ws, "large.csv", 19999, 0).unwrap(),
+        "19999| 19999,музыка\n20000| 20000,музыка\n"
+    );
+    fs::write(ws.candidate_dir.join("large.csv"), "🌐".repeat(9000)).unwrap();
+    let line = read_scoped(&ws, "large.csv", 0, 0).unwrap();
+    assert!(line.len() < 6000 && line.contains("line truncated"));
+}
