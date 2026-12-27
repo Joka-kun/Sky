@@ -900,3 +900,25 @@ fn explicit_output_shape_rejects_bad_writes_and_allows_repair() {
         "before"
     );
 }
+
+#[test]
+fn full_and_partial_read_labels_match_the_rendered_input() {
+    let large = "name,value\n".repeat(900);
+    let doc = format!("Process this array: [{}] End.", "1234,".repeat(500) + "0");
+    let prompt = routing_prompt(
+        "Analyze inputs",
+        &[
+            ("tiny.txt", "[preview]"),
+            ("empty", ""),
+            ("large.csv", &large),
+            ("embedded.md", &doc),
+        ],
+        true,
+    );
+    for path in ["tiny.txt", "empty"] {
+        assert!(prompt.contains(&format!("--- READ FULL: {path} ---")));
+    }
+    for path in ["large.csv", "embedded.md"] {
+        assert!(prompt.contains(&format!("--- READ PARTIAL: {path} ---")));
+    }
+}
