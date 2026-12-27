@@ -1130,6 +1130,14 @@ fn resume_single_long_line_instead_of_skipping_its_tail() {
         "missing a way to resume the same line"
     );
 
+    let boundary = "x".repeat(3997);
+    fs::write(ws.candidate_dir.join("one-line.txt"), &boundary).unwrap();
+    assert_eq!(read_scoped(&ws, "one-line.txt", 1, 1).unwrap().len(), 4001);
+    fs::write(
+        ws.candidate_dir.join("one-line.txt"),
+        format!("zero\n{data}\nlast\n"),
+    )
+    .unwrap();
     let page = crate::workspace::read_page;
     let mut pieces = String::new();
     let mut response = first;

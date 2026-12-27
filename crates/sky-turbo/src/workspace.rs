@@ -362,9 +362,11 @@ pub fn read_page(
             )
         })?;
         let prefix = format!("{n}| ");
-        if out.len() + prefix.len() + line.len() + 1 > limit {
+        // Keep a fitting line intact. A trailing display newline alone
+        // is not a reason to require another model turn.
+        if out.len() + prefix.len() + line.len() > limit {
             if out.is_empty() {
-                let cutoff = line.floor_char_boundary(limit - prefix.len() - 1);
+                let cutoff = line.floor_char_boundary(limit - prefix.len());
                 out.push_str(&prefix);
                 out.push_str(&line[..cutoff]);
                 out.push_str(&format!(
