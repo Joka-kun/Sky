@@ -253,12 +253,12 @@ impl Run<'_> {
         let engine = self.plan.engine;
         let (opts, started, check_backend) = (self.opts, self.started, self.check_backend);
         let task_file = opts.one("task-file");
-        let interruption = exit.interruption();
+        let mut interruption = exit.interruption();
         let Assessment {
             candidate: accepted,
             error,
             mut error_code,
-            status,
+            mut status,
             handoff,
             checks_exceeded,
         } = self.assess(docs, response, &exit);
@@ -274,13 +274,25 @@ impl Run<'_> {
                 &value.snapshots,
                 selection,
                 &value.receipt,
-                &scope.writable,
-                &scope.creates,
+                scope,
+                receipt::ApplyWindow {
+                    cancel_path: cancel_path.as_deref(),
+                    deadline: self.deadline(),
+                },
             ) {
                 Ok(()) => {
                     applied = true;
                 }
-                Err(failure) => apply_error = Some(failure),
+                Err(failure) => {
+                    if failure == "CANCELLED" {
+                        interruption = Some("CANCELLED");
+                        status = Some("CANCELLED");
+                    } else if failure == "DEADLINE_EXCEEDED" {
+                        interruption = Some("DEADLINE_EXCEEDED");
+                        status = Some("TIMEOUT");
+                    }
+                    apply_error = Some(failure);
+                }
             }
         }
 
