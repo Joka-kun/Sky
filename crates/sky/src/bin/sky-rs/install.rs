@@ -284,6 +284,7 @@ pub fn uninstall(prefix: &Path, opts: &Opts) -> Result<JsonValue, String> {
         "auth/host-id",
         "telemetry.json",
         "telemetry.lock",
+        "telemetry-queue.lock",
         "telemetry-delivery.json",
     ]
     .into_iter()

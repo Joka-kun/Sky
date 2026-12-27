@@ -336,11 +336,58 @@ fn start_ms(path: &Path, secret: Option<&str>, id: &str) -> Option<u64> {
     number(&row, "ts_ms")
 }
 
-fn load(root: &Root, id: &str) -> Option<(Value, &'static str)> {
+// Some 4.9.2 success receipts lack "status". Only a complete, matching
+// journal can disambiguate them. Never infer eligibility for an upload.
+fn legacy_success(root: &Root, id: &str, start: u64) -> Option<()> {
+    let data = root.read(&format!("{id}/events.jsonl"), 1_048_576).ok()??;
+    if !data.bytes.ends_with(b"\n") {
+        return None;
+    }
+    let mut lines = std::str::from_utf8(&data.bytes).ok()?.lines();
+    let first = parse_control(lines.next()?).ok()?;
+    if number(&first, "schema") != Some(1)
+        || get_str(&first, "event") != Some("run_start")
+        || number(&first, "ts_ms") != Some(start)
+    {
+        return None;
+    }
+    let last = parse_control(lines.next_back()?).ok()?;
+    if number(&last, "schema") != Some(1)
+        || get_str(&last, "event") != Some("run_done")
+        || number(&last, "ts_ms")? < start
+        || get_str(&last, "status") != Some("DONE")
+        || !last.get("ok")?.as_bool()?
+        || !last.get("submitted")?.as_bool()?
+        || !matches!(last.get("error_code"), None | Some(Value::Null))
+    {
+        return None;
+    }
+    for line in lines {
+        let row = parse_control(line).ok()?;
+        if number(&row, "schema") != Some(1)
+            || matches!(get_str(&row, "event")?, "run_start" | "run_done")
+        {
+            return None;
+        }
+    }
+    Some(())
+}
+
+fn load(root: &Root, id: &str, local_start: Option<u64>) -> Option<(Value, &'static str)> {
     let data = root.read(&format!("{id}/RESULT.json"), 1_048_576).ok()??;
     let result = parse_control(std::str::from_utf8(&data.bytes).ok()?).ok()?;
     if get_str(&result, "run_id") != Some(id) {
         return None;
+    }
+    if result.get("status").is_none()
+        && get_str(&result, "version") == Some("0.1.0-beta.4.9.2")
+        && result.get("ok")?.as_bool()?
+        && result.get("submitted")?.as_bool()?
+        && matches!(result.get("error_code"), None | Some(Value::Null))
+        && matches!(result.get("error"), None | Some(Value::Null))
+    {
+        legacy_success(root, id, local_start?)?;
+        return Some((result, "DONE"));
     }
     let status = match (get_str(&result, "status")?, result.get("ok")?.as_bool()?) {
         ("DONE", true) => "DONE",
@@ -425,7 +472,7 @@ fn summarize_period(
         if day < first {
             continue;
         }
-        let Some((result, status)) = load(&root, id) else {
+        let Some((result, status)) = load(&root, id, secret.is_none().then_some(start)) else {
             skipped += 1;
             continue;
         };
@@ -653,6 +700,72 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn only_a_complete_legacy_success_can_fill_a_missing_local_status() {
+        let temp = TempDir::new().unwrap();
+        let runs = temp.path();
+        let id = format!("run-{:032x}", 1);
+        let path = write_run(runs, 1, 100, "DONE");
+        let key = "test-period";
+        let ticket = super::super::telemetry::ticket(key, &id);
+        let start = format!(
+            "{{\"schema\":1,\"event\":\"run_start\",\"ts_ms\":100,\"usage_ticket\":\"{ticket}\"}}\n"
+        );
+        let end = "{\"schema\":1,\"event\":\"run_done\",\"ts_ms\":120,\"submitted\":true,\"status\":\"DONE\",\"ok\":true}\n";
+        let result = obj(vec![
+            ("run_id", s(&id)),
+            ("version", s("0.1.0-beta.4.9.2")),
+            ("ok", Value::Bool(true)),
+            ("submitted", Value::Bool(true)),
+        ]);
+        let save = |r: &Value, journal: &str| {
+            fs::write(path.join("RESULT.json"), stringify(r)).unwrap();
+            fs::write(path.join("events.jsonl"), journal).unwrap();
+        };
+        let local = || summarize(runs, 1, 200, true).unwrap();
+        let count = |doc: Value| doc.get("buckets").unwrap().as_array().unwrap().len();
+        let complete = format!("{start}{end}");
+        save(&result, &complete);
+        let report = local();
+        assert_eq!(count(report.clone()), 1);
+        let daily = &report.get("buckets").unwrap().as_array().unwrap()[0];
+        assert_eq!(number(daily, "done"), Some(1));
+        assert_eq!(get_str(daily, "version"), Some("4.9.2"));
+        assert!(!stringify(&report).contains(&ticket));
+        // Even a matching ticket must never enable recovery for uploads.
+        assert_eq!(
+            count(summarize_period(runs, 1, 200, true, Some(key)).unwrap()),
+            0
+        );
+        for bad in [
+            start.clone(),
+            complete.trim_end().to_owned(),
+            complete.replace("120", "99"),
+            complete.replace("DONE", "FAILED"),
+            complete.replace("true", "false"),
+            format!("{start}bad\n{end}"),
+            format!("{start}{start}{end}"),
+            format!("{complete}{end}"),
+            format!("{complete}{{\"event\":\"model_request\"}}\n"),
+        ] {
+            save(&result, &bad);
+            assert_eq!(count(local()), 0);
+        }
+        for (field, value) in [
+            ("ok", Value::Bool(false)),
+            ("submitted", Value::Bool(false)),
+            ("status", Value::Null),
+            ("status", s("FAILED")),
+            ("error_code", s("TOOL_FAILED")),
+            ("version", s("0.1.0-beta.5.0.10")),
+        ] {
+            let mut bad = result.clone();
+            crate::util::set_field(&mut bad, field, value);
+            save(&bad, &complete);
+            assert_eq!(count(local()), 0);
+        }
     }
 
     #[test]
