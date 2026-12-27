@@ -641,158 +641,6 @@ impl Root {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
-    use std::os::unix::fs::symlink;
-
-    #[test]
-    fn test_native_read_basic_and_absent() {
-        let temp_dir = std::env::temp_dir().join(format!(
-            "sky_test_native_basic_{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir_all(&temp_dir).unwrap();
-        let canonical_root = fs::canonicalize(&temp_dir).unwrap();
-
-        let sub = canonical_root.join("sub");
-        fs::create_dir_all(&sub).unwrap();
-        let file_path = sub.join("hello.txt");
-        let content = b"hello world\n";
-        fs::write(&file_path, content).unwrap();
-
-        let root = Root::open(&canonical_root).unwrap();
-
-        // 1. Read existing file
-        let snap = root.read("sub/hello.txt", 1024).unwrap().expect("snapshot");
-        assert_eq!(snap.bytes, content);
-        assert_eq!(snap.sha256, sha256::hex(content));
-        assert!(snap.inode > 0);
-
-        // 2. Read absent leaf
-        let none_leaf = root.read("sub/missing.txt", 1024).unwrap();
-        assert!(none_leaf.is_none());
-
-        // 3. Read absent ancestor
-        let none_anc = root.read("nonexistent/missing.txt", 1024).unwrap();
-        assert!(none_anc.is_none());
-
-        // 4. Exceed max_bytes
-        let err_oversize = root.read("sub/hello.txt", 5);
-        assert!(err_oversize.is_err());
-
-        let _ = fs::remove_dir_all(&canonical_root);
-    }
-
-    #[test]
-    fn test_native_read_symlink_and_ancestor_denial() {
-        let temp_dir = std::env::temp_dir().join(format!(
-            "sky_test_native_symlink_{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir_all(&temp_dir).unwrap();
-        let canonical_root = fs::canonicalize(&temp_dir).unwrap();
-
-        // Create file outside
-        let outside_dir = std::env::temp_dir().join(format!(
-            "sky_test_native_outside_{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir_all(&outside_dir).unwrap();
-        let canonical_outside = fs::canonicalize(&outside_dir).unwrap();
-        let secret = canonical_outside.join("secret.txt");
-        fs::write(&secret, b"sensitive data").unwrap();
-
-        // Symlink leaf pointing outside
-        let link_leaf = canonical_root.join("symleaf.txt");
-        symlink(&secret, &link_leaf).unwrap();
-
-        // Symlink ancestor pointing outside
-        let link_dir = canonical_root.join("symdir");
-        symlink(&canonical_outside, &link_dir).unwrap();
-
-        let root = Root::open(&canonical_root).unwrap();
-
-        // Leaf symlink must be rejected
-        let res_leaf = root.read("symleaf.txt", 1024);
-        assert!(res_leaf.is_err());
-
-        // Ancestor symlink must be rejected
-        let res_dir = root.read("symdir/secret.txt", 1024);
-        assert!(res_dir.is_err());
-
-        let _ = fs::remove_dir_all(&canonical_root);
-        let _ = fs::remove_dir_all(&canonical_outside);
-    }
-
-    #[test]
-    fn test_native_read_ancestor_alias_to_same_root_denied() {
-        let temp_dir = std::env::temp_dir().join(format!(
-            "sky_test_native_alias_{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir_all(&temp_dir).unwrap();
-        let canonical_root = fs::canonicalize(&temp_dir).unwrap();
-
-        // Create ancestor directory and file
-        let anc = canonical_root.join("anc");
-        fs::create_dir_all(&anc).unwrap();
-        fs::write(anc.join("test.txt"), b"test").unwrap();
-
-        let root = Root::open(&canonical_root).unwrap();
-
-        // Move ordinary ancestor and create symlink with original ancestor name pointing to root itself
-        let moved_anc = canonical_root.join("anc_moved");
-        fs::rename(&anc, &moved_anc).unwrap();
-        symlink(&canonical_root, &anc).unwrap();
-
-        // Now "anc" is a symlink pointing to the same root inode!
-        // Reading through "anc/test.txt" must fail because "anc" is a symlink (O_NOFOLLOW).
-        let res = root.read("anc/test.txt", 1024);
-        assert!(res.is_err());
-
-        let _ = fs::remove_dir_all(&canonical_root);
-    }
-
-    #[test]
-    fn test_native_read_hardlink_denied() {
-        let temp_dir = std::env::temp_dir().join(format!(
-            "sky_test_native_hardlink_{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir_all(&temp_dir).unwrap();
-        let canonical_root = fs::canonicalize(&temp_dir).unwrap();
-
-        let orig = canonical_root.join("orig.txt");
-        let hardlink = canonical_root.join("link.txt");
-        fs::write(&orig, b"content").unwrap();
-        fs::hard_link(&orig, &hardlink).unwrap();
-
-        let root = Root::open(&canonical_root).unwrap();
-        // nlink is 2, must be rejected
-        let res = root.read("orig.txt", 1024);
-        assert!(res.is_err());
-
-        let _ = fs::remove_dir_all(&canonical_root);
-    }
-}
-
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 impl Root {
     pub fn read_oci_machine_config(&self) -> Result<Option<FileSnapshot>, String> {
@@ -1422,5 +1270,157 @@ impl IdentitySnapshot {
 
     pub fn execution_authority(&self) -> bool {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn test_native_read_basic_and_absent() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "sky_test_native_basic_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&temp_dir).unwrap();
+        let canonical_root = fs::canonicalize(&temp_dir).unwrap();
+
+        let sub = canonical_root.join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        let file_path = sub.join("hello.txt");
+        let content = b"hello world\n";
+        fs::write(&file_path, content).unwrap();
+
+        let root = Root::open(&canonical_root).unwrap();
+
+        // 1. Read existing file
+        let snap = root.read("sub/hello.txt", 1024).unwrap().expect("snapshot");
+        assert_eq!(snap.bytes, content);
+        assert_eq!(snap.sha256, sha256::hex(content));
+        assert!(snap.inode > 0);
+
+        // 2. Read absent leaf
+        let none_leaf = root.read("sub/missing.txt", 1024).unwrap();
+        assert!(none_leaf.is_none());
+
+        // 3. Read absent ancestor
+        let none_anc = root.read("nonexistent/missing.txt", 1024).unwrap();
+        assert!(none_anc.is_none());
+
+        // 4. Exceed max_bytes
+        let err_oversize = root.read("sub/hello.txt", 5);
+        assert!(err_oversize.is_err());
+
+        let _ = fs::remove_dir_all(&canonical_root);
+    }
+
+    #[test]
+    fn test_native_read_symlink_and_ancestor_denial() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "sky_test_native_symlink_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&temp_dir).unwrap();
+        let canonical_root = fs::canonicalize(&temp_dir).unwrap();
+
+        // Create file outside
+        let outside_dir = std::env::temp_dir().join(format!(
+            "sky_test_native_outside_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&outside_dir).unwrap();
+        let canonical_outside = fs::canonicalize(&outside_dir).unwrap();
+        let secret = canonical_outside.join("secret.txt");
+        fs::write(&secret, b"sensitive data").unwrap();
+
+        // Symlink leaf pointing outside
+        let link_leaf = canonical_root.join("symleaf.txt");
+        symlink(&secret, &link_leaf).unwrap();
+
+        // Symlink ancestor pointing outside
+        let link_dir = canonical_root.join("symdir");
+        symlink(&canonical_outside, &link_dir).unwrap();
+
+        let root = Root::open(&canonical_root).unwrap();
+
+        // Leaf symlink must be rejected
+        let res_leaf = root.read("symleaf.txt", 1024);
+        assert!(res_leaf.is_err());
+
+        // Ancestor symlink must be rejected
+        let res_dir = root.read("symdir/secret.txt", 1024);
+        assert!(res_dir.is_err());
+
+        let _ = fs::remove_dir_all(&canonical_root);
+        let _ = fs::remove_dir_all(&canonical_outside);
+    }
+
+    #[test]
+    fn test_native_read_ancestor_alias_to_same_root_denied() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "sky_test_native_alias_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&temp_dir).unwrap();
+        let canonical_root = fs::canonicalize(&temp_dir).unwrap();
+
+        // Create ancestor directory and file
+        let anc = canonical_root.join("anc");
+        fs::create_dir_all(&anc).unwrap();
+        fs::write(anc.join("test.txt"), b"test").unwrap();
+
+        let root = Root::open(&canonical_root).unwrap();
+
+        // Move ordinary ancestor and create symlink with original ancestor name pointing to root itself
+        let moved_anc = canonical_root.join("anc_moved");
+        fs::rename(&anc, &moved_anc).unwrap();
+        symlink(&canonical_root, &anc).unwrap();
+
+        // Now "anc" is a symlink pointing to the same root inode!
+        // Reading through "anc/test.txt" must fail because "anc" is a symlink (O_NOFOLLOW).
+        let res = root.read("anc/test.txt", 1024);
+        assert!(res.is_err());
+
+        let _ = fs::remove_dir_all(&canonical_root);
+    }
+
+    #[test]
+    fn test_native_read_hardlink_denied() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "sky_test_native_hardlink_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&temp_dir).unwrap();
+        let canonical_root = fs::canonicalize(&temp_dir).unwrap();
+
+        let orig = canonical_root.join("orig.txt");
+        let hardlink = canonical_root.join("link.txt");
+        fs::write(&orig, b"content").unwrap();
+        fs::hard_link(&orig, &hardlink).unwrap();
+
+        let root = Root::open(&canonical_root).unwrap();
+        // nlink is 2, must be rejected
+        let res = root.read("orig.txt", 1024);
+        assert!(res.is_err());
+
+        let _ = fs::remove_dir_all(&canonical_root);
     }
 }

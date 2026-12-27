@@ -112,10 +112,7 @@ fn oci_running_validate_cgroup_path(val: &crate::json::JsonValue) -> bool {
         }
         seg_start = seg_end + 1;
     }
-    if bytes[len - 1] == b'/' {
-        return false;
-    }
-    true
+    bytes[len - 1] != b'/'
 }
 
 fn oci_running_validate_u32_range(val: &crate::json::JsonValue) -> bool {

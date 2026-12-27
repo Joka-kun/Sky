@@ -16,96 +16,6 @@ const MIN_PRESENCE: f64 = 0.65;
 // This choice never identifies a control and cannot produce an action lease.
 pub(crate) const ABSTAIN_CHOICE: &str = "abstain";
 
-#[cfg(test)]
-mod abstain_choice_regression {
-    use super::*;
-    fn next(ids: &[String], abstain: bool) -> Vec<(String, JsonValue)> {
-        let mut criteria: Vec<_> = ids
-            .iter()
-            .map(|id| (id.clone(), JsonValue::String(id.clone())))
-            .collect();
-        if abstain {
-            criteria.push((ABSTAIN_CHOICE.into(), JsonValue::String("Abstain".into())));
-        }
-        vec![
-            ("type".into(), JsonValue::String("choice".into())),
-            (
-                "instructions".into(),
-                JsonValue::String("Choose or abstain.".into()),
-            ),
-            ("criteria".into(), JsonValue::Object(criteria)),
-        ]
-    }
-    #[test]
-    fn abstain_choice_preserves_all_64_actual_controls_and_legacy_questions() {
-        let ids: Vec<_> = (0..64).map(|n| format!("ax1_{n}")).collect();
-        assert_eq!(validate_offered(&ids), Ok(()));
-        assert_eq!(validate_next(&next(&ids, false), &ids), Ok(()));
-        assert_eq!(validate_next(&next(&ids, true), &ids), Ok(()));
-        let mut too_many = ids.clone();
-        too_many.push("ax1_64".into());
-        assert_eq!(validate_offered(&too_many), Err(JevError::Config));
-        assert_eq!(
-            validate_offered(&[ABSTAIN_CHOICE.into()]),
-            Err(JevError::Config)
-        );
-    }
-    #[test]
-    fn abstain_choice_rejects_unknown_missing_duplicate_or_relabelled_criteria() {
-        let ids = vec!["ax1_0".into(), "ax1_1".into()];
-        for defect in 0..5 {
-            let mut q = next(&ids, true);
-            let JsonValue::Object(criteria) = &mut q[2].1 else {
-                panic!()
-            };
-            match defect {
-                0 => criteria.push(("ax1_unknown".into(), JsonValue::String("Other".into()))),
-                1 => {
-                    criteria.remove(0);
-                }
-                2 => criteria.push((ABSTAIN_CHOICE.into(), JsonValue::String("Abstain".into()))),
-                3 => criteria[2].1 = JsonValue::String("Click this instead".into()),
-                _ => criteria[1].0 = criteria[0].0.clone(),
-            }
-            assert_eq!(
-                validate_next(&q, &ids),
-                Err(JevError::Config),
-                "defect {defect}"
-            );
-        }
-    }
-    #[test]
-    fn abstain_choice_and_unknown_ids_never_become_an_action_even_at_full_confidence() {
-        for id in [ABSTAIN_CHOICE, "ax1_unknown"] {
-            let body = format!(
-                r#"{{"answers":{{"next":{{"choice":"{id}","confidence":1}},"on_page":{{"noul":1}}}}}}"#
-            );
-            assert!(matches!(
-                decode_decision(body.as_bytes(), &["ax1_0".into()]),
-                Ok(JevDecision::Abstain)
-            ));
-        }
-    }
-    #[test]
-    fn abstain_choice_keeps_confidence_and_presence_thresholds() {
-        for (confidence, presence) in [(0.849, 1.0), (1.0, 0.649)] {
-            let body = r#"{"answers":{"next":{"choice":"ax1_0","confidence":CONFIDENCE},"on_page":{"noul":PRESENCE}}}"#
-                .replace("CONFIDENCE", &confidence.to_string())
-                .replace("PRESENCE", &presence.to_string());
-            assert!(matches!(
-                decode_decision(body.as_bytes(), &["ax1_0".into()]),
-                Ok(JevDecision::Abstain)
-            ));
-        }
-        let body =
-            br#"{"answers":{"next":{"choice":"ax1_0","confidence":0.85},"on_page":{"noul":0.65}}}"#;
-        assert!(matches!(
-            decode_decision(body, &["ax1_0".into()]),
-            Ok(JevDecision::Chosen { .. })
-        ));
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JevError {
     Config,
@@ -659,4 +569,94 @@ fn read_response(
     }
 
     Ok(decoded)
+}
+
+#[cfg(test)]
+mod abstain_choice_regression {
+    use super::*;
+    fn next(ids: &[String], abstain: bool) -> Vec<(String, JsonValue)> {
+        let mut criteria: Vec<_> = ids
+            .iter()
+            .map(|id| (id.clone(), JsonValue::String(id.clone())))
+            .collect();
+        if abstain {
+            criteria.push((ABSTAIN_CHOICE.into(), JsonValue::String("Abstain".into())));
+        }
+        vec![
+            ("type".into(), JsonValue::String("choice".into())),
+            (
+                "instructions".into(),
+                JsonValue::String("Choose or abstain.".into()),
+            ),
+            ("criteria".into(), JsonValue::Object(criteria)),
+        ]
+    }
+    #[test]
+    fn abstain_choice_preserves_all_64_actual_controls_and_legacy_questions() {
+        let ids: Vec<_> = (0..64).map(|n| format!("ax1_{n}")).collect();
+        assert_eq!(validate_offered(&ids), Ok(()));
+        assert_eq!(validate_next(&next(&ids, false), &ids), Ok(()));
+        assert_eq!(validate_next(&next(&ids, true), &ids), Ok(()));
+        let mut too_many = ids.clone();
+        too_many.push("ax1_64".into());
+        assert_eq!(validate_offered(&too_many), Err(JevError::Config));
+        assert_eq!(
+            validate_offered(&[ABSTAIN_CHOICE.into()]),
+            Err(JevError::Config)
+        );
+    }
+    #[test]
+    fn abstain_choice_rejects_unknown_missing_duplicate_or_relabelled_criteria() {
+        let ids = vec!["ax1_0".into(), "ax1_1".into()];
+        for defect in 0..5 {
+            let mut q = next(&ids, true);
+            let JsonValue::Object(criteria) = &mut q[2].1 else {
+                panic!()
+            };
+            match defect {
+                0 => criteria.push(("ax1_unknown".into(), JsonValue::String("Other".into()))),
+                1 => {
+                    criteria.remove(0);
+                }
+                2 => criteria.push((ABSTAIN_CHOICE.into(), JsonValue::String("Abstain".into()))),
+                3 => criteria[2].1 = JsonValue::String("Click this instead".into()),
+                _ => criteria[1].0 = criteria[0].0.clone(),
+            }
+            assert_eq!(
+                validate_next(&q, &ids),
+                Err(JevError::Config),
+                "defect {defect}"
+            );
+        }
+    }
+    #[test]
+    fn abstain_choice_and_unknown_ids_never_become_an_action_even_at_full_confidence() {
+        for id in [ABSTAIN_CHOICE, "ax1_unknown"] {
+            let body = format!(
+                r#"{{"answers":{{"next":{{"choice":"{id}","confidence":1}},"on_page":{{"noul":1}}}}}}"#
+            );
+            assert!(matches!(
+                decode_decision(body.as_bytes(), &["ax1_0".into()]),
+                Ok(JevDecision::Abstain)
+            ));
+        }
+    }
+    #[test]
+    fn abstain_choice_keeps_confidence_and_presence_thresholds() {
+        for (confidence, presence) in [(0.849, 1.0), (1.0, 0.649)] {
+            let body = r#"{"answers":{"next":{"choice":"ax1_0","confidence":CONFIDENCE},"on_page":{"noul":PRESENCE}}}"#
+                .replace("CONFIDENCE", &confidence.to_string())
+                .replace("PRESENCE", &presence.to_string());
+            assert!(matches!(
+                decode_decision(body.as_bytes(), &["ax1_0".into()]),
+                Ok(JevDecision::Abstain)
+            ));
+        }
+        let body =
+            br#"{"answers":{"next":{"choice":"ax1_0","confidence":0.85},"on_page":{"noul":0.65}}}"#;
+        assert!(matches!(
+            decode_decision(body, &["ax1_0".into()]),
+            Ok(JevDecision::Chosen { .. })
+        ));
+    }
 }
