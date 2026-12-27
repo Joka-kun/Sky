@@ -41,6 +41,7 @@ mod character_review;
 mod completion;
 mod evidence;
 mod history;
+mod pressure;
 mod recovery;
 mod resume;
 mod verification;
@@ -103,6 +104,7 @@ struct Session<'a> {
     limits: Limits,
     submission: Submission<'a>,
     messages: JsonValue,
+    initial_messages: usize,
     turns: Vec<one_turn::Outcome>,
     used_calls: usize,
     notice: BudgetNotices,
@@ -134,6 +136,7 @@ pub(crate) fn run_with_submission(
         limits,
         submission,
         messages: JsonValue::Array(Vec::new()),
+        initial_messages: 0,
         turns: Vec::new(),
         used_calls: 0,
         notice: BudgetNotices::default(),
@@ -168,7 +171,8 @@ impl Session<'_> {
                 Next::Complete => return Ok(()),
                 Next::Retry => continue,
                 Next::Committed(turn) => {
-                    let repair_hint = verification::review(&self.turns)?;
+                    let repair_hint = verification::review(&self.turns)?
+                        .or_else(|| pressure::repeated_invalid_compute(&self.turns));
                     if let ToolTurn::Verified { history_retained } = turn
                         && self.accept_submission(tools, until, cancel, history_retained)?
                     {
@@ -224,6 +228,7 @@ impl Session<'_> {
         }
 
         model_history::validate_compiled(&compiled, limits.max_context_bytes)?;
+        self.initial_messages = compiled.as_array().ok_or(PROTOCOL_ERROR)?.len();
         self.messages = compiled;
         #[cfg(feature = "study-source-prefill-core")]
         {
@@ -349,7 +354,7 @@ impl Session<'_> {
             }
         }
         if let Some(error) = &turn.error {
-            return self.correct_invalid(turn, error);
+            return self.with_pressure_relief(|s, compact| s.correct_invalid(turn, error, compact));
         }
         if !recovery::results_accepted(
             turn,
@@ -370,7 +375,7 @@ impl Session<'_> {
             return Err(PROTOCOL_ERROR.into());
         }
         if count == 0 {
-            return self.on_text(turn);
+            return self.with_pressure_relief(|s, _| s.on_text(turn));
         }
         self.used_calls = self.used_calls.checked_add(count).ok_or(PROTOCOL_ERROR)?;
         if tools.is_terminal() {
@@ -379,24 +384,34 @@ impl Session<'_> {
         if !recovery::ids_match(turn) {
             return Err(PROTOCOL_ERROR.into());
         }
-        match commit_projected_tool_turn(
-            &mut self.notice,
-            &mut self.messages,
-            turn,
-            projected_results,
-            complete,
-            CommitLimits {
-                budget: bytes,
-                deadline: until,
-                cancel,
-            },
-        ) {
-            Ok(decision) => Ok(Next::Committed(decision)),
+        let mut projected = Some(projected_results);
+        let step = self.with_pressure_relief(|s, _| {
+            let results = match projected.take() {
+                Some(first) => first,
+                None => pressure::compact_results(turn, selected, result_budget)?,
+            };
+            commit_projected_tool_turn(
+                &mut s.notice,
+                &mut s.messages,
+                turn,
+                results,
+                complete,
+                CommitLimits {
+                    budget: bytes,
+                    deadline: until,
+                    cancel,
+                },
+            )
+            .map(Next::Committed)
+            .map_err(str::to_owned)
+        });
+        match step {
+            Ok(decision) => Ok(decision),
             Err(error) => {
                 if error == CONTEXT_LIMIT {
                     report_history_limit(&self.messages, bytes);
                 }
-                self.invalid_history(error)
+                self.invalid_history(&error)
             }
         }
     }

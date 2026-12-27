@@ -62,7 +62,12 @@ impl Session<'_> {
         Ok(Next::Retry)
     }
 
-    pub(super) fn correct_invalid(&mut self, previous: &one_turn::Outcome, error: &str) -> Step {
+    pub(super) fn correct_invalid(
+        &mut self,
+        previous: &one_turn::Outcome,
+        error: &str,
+        compact: bool,
+    ) -> Step {
         if self.corrections.invalid >= 2
             || !previous.tool_calls.is_empty()
             || !previous.tool_results.is_empty()
@@ -75,7 +80,14 @@ impl Session<'_> {
             _ => return Err(error.into()),
         };
         self.require_next_turn(self.turns.len() + 1)?;
-        let feedback_text = if is_output_limit {
+        let no_text = previous.content.as_deref().is_none_or(str::is_empty);
+        let feedback_text = if is_output_limit && no_text {
+            if self.corrections.invalid == 0 {
+                "Output limit reached before any visible answer. No tools ran. Take one small concrete step now with a single valid tool call. Split large changes across turns. Finish with code_verify complete:true."
+            } else {
+                "Output limit reached again. No tools ran. Stop planning and make the smallest useful call immediately. Use existing evidence. If ready, submit with code_verify complete:true."
+            }
+        } else if is_output_limit {
             "The previous response exhausted the output budget before completing, and no tools were run. Continue from the committed state with a concise valid tool call. When the task is done, submit the current revision with code_verify complete:true."
         } else {
             "The previous tool-call turn was rejected before any tools ran. Return a valid call to an advertised tool using its exact schema. When the task is done, submit the current revision with code_verify complete:true."
@@ -90,17 +102,18 @@ impl Session<'_> {
 
         // Build the optional truncated-turn partial without touching
         // committed; error paths below still return it unmodified.
-        let partial_msg = if is_output_limit {
+        // An empty message provides no continuity. Keep authentic provider
+        // text where available, including reasoning-only continuations.
+        let has_reasoning = previous
+            .reasoning_content
+            .as_deref()
+            .is_some_and(|s| !s.is_empty());
+        let partial_msg = if is_output_limit && (!no_text || has_reasoning) {
             let mut partial = vec![
                 ("role".into(), JsonValue::String("assistant".into())),
                 (
                     "content".into(),
-                    if previous.content.as_deref().is_none_or(str::is_empty)
-                        && previous
-                            .reasoning_content
-                            .as_deref()
-                            .is_some_and(|s| !s.is_empty())
-                    {
+                    if no_text && has_reasoning {
                         JsonValue::Null
                     } else {
                         JsonValue::String(previous.content.clone().unwrap_or_default())
@@ -110,7 +123,14 @@ impl Session<'_> {
             if let Some(reasoning) = &previous.reasoning_content {
                 partial.push((
                     "reasoning_content".into(),
-                    JsonValue::String(committed_reasoning(reasoning).into_owned()),
+                    JsonValue::String(
+                        if compact {
+                            bounded_reasoning(reasoning, pressure::TAIL_BYTES)
+                        } else {
+                            committed_reasoning(reasoning)
+                        }
+                        .into_owned(),
+                    ),
                 ));
             }
             Some(JsonValue::Object(partial))
@@ -310,6 +330,7 @@ mod tests {
             },
             submission: Submission::Optional,
             messages: original.clone(),
+            initial_messages: 1,
             turns: vec![],
             used_calls: 0,
             notice: BudgetNotices::default(),
