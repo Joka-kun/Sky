@@ -5,6 +5,8 @@
 
 **Sky is a coding tool for Codex and other MCP agents.** Your agent sets the goal. Sky gives a lower-cost model the files it needs, runs your checks in a separate copy and returns a patch or a review report. You decide what to apply. You can also use `sky-rs` from the terminal.
 
+**This branch contains [Sky 5.1.0 Classic](docs/CLASSIC-5.1.0.md).** This is a release candidate. Downloads still point to the published 5.0.10 build. Performance results below identify the earlier builds tested.
+
 ## 74.44% lower estimated API cost. 48/48 passes on both sides.
 
 **Teo, the author of Sky, confirmed the savings with no loss of quality on the [main 5.0.8 RC4 test](docs/RESULTS.md).** We kept Codex on Astra 6.3 High and added Sky with Luna 6 High. Estimated cost per accepted run fell from **3.82¢ to 0.98¢**. Sky cut the estimated cost by at least half in every pair.
