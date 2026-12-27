@@ -227,6 +227,63 @@ pub(super) fn before_worker_usage() -> JsonValue {
     usage
 }
 
+fn report_missing_tool(result: &mut JsonValue, checks: &[sky::sealed::PolicyRow], engine: Engine) {
+    util::set_field(result, "next_step", s(MISSING_TOOL_HINT));
+    let Some(diagnostic) = result
+        .get("worker_telemetry")
+        .and_then(|v| v.get("diagnostic"))
+    else {
+        return;
+    };
+    // Never choose a toolchain from an unverified worker diagnostic.
+    let Some(executable) = util::get_str(diagnostic, "executable") else {
+        return;
+    };
+    let Some(row) = checks.iter().find(|row| {
+        util::get_str(diagnostic, "check_id") == Some(row.id.as_str())
+            && row.argv.first().map(String::as_str) == Some(executable)
+    }) else {
+        return;
+    };
+    util::set_field(result, "check_id", s(&row.id));
+    util::set_field(result, "executable", s(&row.argv[0]));
+    refine_missing_tool_hint(result, engine);
+}
+
+#[cfg(test)]
+#[test]
+fn missing_tool_hint_requires_a_declared_check_and_executable_pair() {
+    let checks = [sky::sealed::PolicyRow {
+        id: "acceptance".into(),
+        argv: vec!["cargo".into(), "test".into()],
+        cwd: ".".into(),
+        timeout: 10,
+    }];
+    for (id, executable, trusted) in [
+        ("acceptance", "cargo", true),
+        ("other", "cargo", false),
+        ("acceptance", "node", false),
+        ("acceptance", "untrusted-input", false),
+    ] {
+        let diagnostic = obj(vec![("check_id", s(id)), ("executable", s(executable))]);
+        let telemetry = obj(vec![("diagnostic", diagnostic)]);
+        let mut result = obj(vec![("worker_telemetry", telemetry)]);
+        report_missing_tool(&mut result, &checks, Engine::Docker);
+        assert_eq!(util::get_str(&result, "check_id"), trusted.then_some(id));
+        assert_eq!(
+            util::get_str(&result, "executable"),
+            trusted.then_some(executable)
+        );
+        let hint = util::get_str(&result, "next_step").unwrap();
+        if trusted {
+            assert!(hint.contains("Rust toolchain"));
+            assert!(hint.contains("original checks unchanged"));
+        } else {
+            assert_eq!(hint, MISSING_TOOL_HINT);
+        }
+    }
+}
+
 impl Run<'_> {
     pub(super) fn finish(
         &self,
@@ -359,24 +416,7 @@ impl Run<'_> {
         }
         if error.as_deref() == Some(sky::checks::CHECK_EXECUTABLE_MISSING) {
             error_code = Some(sky::checks::CHECK_EXECUTABLE_MISSING);
-            let diagnostic = result
-                .get("worker_telemetry")
-                .and_then(|v| v.get("diagnostic"));
-            // Accept only the check/tool pair declared by this sealed contract.
-            if let Some(row) = docs.policy.checks.iter().find(|row| {
-                diagnostic
-                    .and_then(|v| v.get("check_id"))
-                    .and_then(JsonValue::as_str)
-                    == Some(&row.id)
-                    && diagnostic
-                        .and_then(|v| v.get("executable"))
-                        .and_then(JsonValue::as_str)
-                        == row.argv.first().map(String::as_str)
-            }) {
-                util::set_field(&mut result, "check_id", s(&row.id));
-                util::set_field(&mut result, "executable", s(&row.argv[0]));
-            }
-            util::set_field(&mut result, "next_step", s(MISSING_TOOL_HINT));
+            report_missing_tool(&mut result, &docs.policy.checks, engine);
         }
         if ok
             && apply_error.is_none()
