@@ -15,7 +15,7 @@ use crate::types::{
 use crate::workspace::{
     Workspace, apply_edits, apply_verified_receipt, build_unified_diff, build_verified_artifact,
     collect_changed_files, compute_apply_token, fingerprint_scope_files, prepare_workspace,
-    read_scoped, read_text, restore_cached, safe_file, scope_root, task_cache_key, write_scoped,
+    read_page, read_text, restore_cached, safe_file, scope_root, task_cache_key, write_scoped,
 };
 use serde_json::Value;
 use std::fs;
@@ -408,7 +408,18 @@ fn execute_worker_tool(ws: &Workspace, tc: &ToolCall, db_path: &Path) -> ToolExe
             let path = args.get("path").and_then(Value::as_str).unwrap_or("");
             let start = args.get("start").and_then(Value::as_u64).unwrap_or(0) as usize;
             let end = args.get("end").and_then(Value::as_u64).unwrap_or(0) as usize;
-            let output = match read_scoped(ws, path, start, end) {
+            let offset = match args.get("offset") {
+                None => 0,
+                Some(val) => match val.as_u64().and_then(|n| usize::try_from(n).ok()) {
+                    Some(n) => n,
+                    None => {
+                        return ToolExecOutcome::error(
+                            "ERROR [INVALID_ARGS]: offset must be a nonnegative byte index".into(),
+                        );
+                    }
+                },
+            };
+            let output = match read_page(ws, path, start, end, offset) {
                 Ok(s) => s,
                 Err(e) => return ToolExecOutcome::error(format!("ERROR [{}]: {e}", e.code())),
             };

@@ -345,13 +345,14 @@ fn openai_tools(turbo_mode: bool) -> Value {
                 "type": "function",
                 "function": {
                     "name": "code_read",
-                    "description": "Read scoped file lines [start..end].",
+                    "description": "Read scoped lines [start..end], offset in bytes.",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "path": {"type": "string"},
                             "start": {"type": "integer"},
-                            "end": {"type": "integer"}
+                            "end": {"type": "integer"},
+                            "offset": {"type": "integer"}
                         },
                         "required": ["path"]
                     }
@@ -376,13 +377,14 @@ fn openai_tools(turbo_mode: bool) -> Value {
             "type": "function",
             "function": {
                 "name": "code_read",
-                "description": "Read a scoped file line range or hex page",
+                "description": "Read scoped lines or hex rows, text offset in bytes",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "path": {"type": "string"},
                         "start": {"type": "integer"},
-                        "end": {"type": "integer"}
+                        "end": {"type": "integer"},
+                        "offset": {"type": "integer"}
                     },
                     "required": ["path"]
                 }

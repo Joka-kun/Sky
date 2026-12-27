@@ -312,11 +312,22 @@ pub fn format_binary_hex_page(data: &[u8], start_row: usize, end_row: usize) -> 
     out
 }
 
+#[cfg(test)]
 pub fn read_scoped(
     ws: &Workspace,
     rel: &str,
     start_line: usize,
     end_line: usize,
+) -> SkyResult<String> {
+    read_page(ws, rel, start_line, end_line, 0)
+}
+
+pub fn read_page(
+    ws: &Workspace,
+    rel: &str,
+    start_line: usize,
+    end_line: usize,
+    byte_offset: usize,
 ) -> SkyResult<String> {
     validate_rel_path(rel)?;
     if !is_read_allowed(&ws.contract, rel) {
@@ -326,14 +337,18 @@ pub fn read_scoped(
         });
     }
     let raw = read_bytes(&ws.candidate_dir, rel)?;
-    if raw.contains(&0) {
-        return Ok(format_binary_hex_page(&raw, start_line, end_line));
-    }
-    let Ok(text) = std::str::from_utf8(&raw) else {
+    let Some(text) = std::str::from_utf8(&raw).ok().filter(|_| !raw.contains(&0)) else {
+        if byte_offset != 0 {
+            return Err(SkyError::InvalidContract(
+                "binary reads use row numbers only".into(),
+            ));
+        }
         return Ok(format_binary_hex_page(&raw, start_line, end_line));
     };
-    // A broad read must leave room for the rest of the conversation. Page
-    // by whole lines; a single pathological line gets a marked UTF-8 excerpt.
+    // Offset is a byte index on the first requested line, never a character
+    // count. A continued read still goes through the normal path and scope checks.
+    let first = start_line.max(1);
+    let mut pending = byte_offset;
     let limit = (ws.contract.max_context_bytes / 3).clamp(128, 32768);
     let mut out = String::new();
     for (index, line) in text.lines().enumerate().skip(start_line.saturating_sub(1)) {
@@ -341,24 +356,36 @@ pub fn read_scoped(
         if end_line != 0 && n > end_line {
             break;
         }
+        let line = line.get(pending..).ok_or_else(|| {
+            SkyError::InvalidContract(
+                "offset must be a UTF-8 byte boundary on the starting line".into(),
+            )
+        })?;
         let prefix = format!("{n}| ");
         if out.len() + prefix.len() + line.len() + 1 > limit {
             if out.is_empty() {
-                let cutoff = line.floor_char_boundary(limit - prefix.len());
+                let cutoff = line.floor_char_boundary(limit - prefix.len() - 1);
                 out.push_str(&prefix);
                 out.push_str(&line[..cutoff]);
-                out.push_str(" … [line truncated]\n");
-                if end_line == 0 || end_line > n {
-                    out.push_str(&format!("next={}\n", n + 1));
-                }
+                out.push_str(&format!(
+                    "\n[line truncated] start={n} offset={}\n",
+                    pending + cutoff
+                ));
+                pending = 0;
             } else {
                 out.push_str(&format!("next={n}\n"));
             }
             break;
         }
         out.push_str(&prefix);
+        pending = 0;
         out.push_str(line);
         out.push('\n');
+    }
+    if pending != 0 {
+        return Err(SkyError::InvalidContract(format!(
+            "missing starting line {first}"
+        )));
     }
     Ok(out)
 }

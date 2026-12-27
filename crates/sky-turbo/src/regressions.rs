@@ -1110,3 +1110,61 @@ fn failed_verification_runs_once_until_another_edit() {
         assert_eq!(VERIFICATIONS.get(), if repair { 2 } else { 1 });
     }
 }
+
+#[test]
+fn resume_single_long_line_instead_of_skipping_its_tail() {
+    let f = Fixture::new();
+    let mut c = f.contract("one-line");
+    c.read_paths.push("one-line.txt".into());
+    c.max_context_bytes = 12_000;
+    let data = "山🌊abc".repeat(9500);
+    fs::write(
+        f.project.join("one-line.txt"),
+        format!("zero\n{data}\nlast\n"),
+    )
+    .unwrap();
+    let ws = prepare_workspace(&c, &f.root.join("runs")).unwrap();
+    let first = read_scoped(&ws, "one-line.txt", 2, 2).unwrap();
+    assert!(
+        first.contains("start=2 offset="),
+        "missing a way to resume the same line"
+    );
+
+    let page = crate::workspace::read_page;
+    let mut pieces = String::new();
+    let mut response = first;
+    for _ in 0..50 {
+        assert!(response.len() < 4050);
+        let mut lines = response.lines();
+        pieces.push_str(lines.next().unwrap().strip_prefix("2| ").unwrap());
+        if let Some(marker) = lines.next() {
+            let at = marker
+                .strip_prefix("[line truncated] start=2 offset=")
+                .unwrap()
+                .parse::<usize>()
+                .unwrap();
+            assert_eq!(pieces.len(), at);
+            response = page(&ws, "one-line.txt", 2, 2, at).unwrap();
+        } else {
+            break;
+        }
+    }
+    assert_eq!(pieces.len(), data.len());
+    assert_eq!(pieces, data);
+    assert!(page(&ws, "one-line.txt", 2, 2, 1).is_err());
+    assert!(page(&ws, "one-line.txt", 2, 2, usize::MAX).is_err());
+    assert!(page(&ws, "one-line.txt", 4, 0, 1).is_err());
+    assert!(page(&ws, "one-line.txt", 2, 1, 1).is_err());
+    assert!(page(&ws, "other.txt", 2, 2, 10).is_err());
+    assert_eq!(
+        page(&ws, "one-line.txt", 2, 0, data.len() - 3).unwrap(),
+        "2| abc\n3| last\n"
+    );
+    fs::write(ws.candidate_dir.join("one-line.txt"), b"a\0b").unwrap();
+    assert!(page(&ws, "one-line.txt", 1, 1, 1).is_err());
+    assert!(
+        page(&ws, "one-line.txt", 1, 1, 0)
+            .unwrap()
+            .contains("[binary")
+    );
+}
