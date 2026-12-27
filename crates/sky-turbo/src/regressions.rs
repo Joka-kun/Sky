@@ -1003,3 +1003,31 @@ fn separate_missing_counters_from_measured_zero_and_preserve_failed_attempts() {
     assert_eq!(r.usage.incomplete_usage, 1);
     assert_eq!(r.state, "FAILED");
 }
+
+#[test]
+fn retained_reasoning_counts_towards_context_before_another_call() {
+    let f = Fixture::new();
+    let mut c = f.contract("bounded");
+    c.max_context_bytes = 4096;
+    let gateway = ScriptedGateway::new(vec![ModelTurnResponse {
+        tool_calls: vec![ToolCall {
+            id: "inspect".into(),
+            name: "code_read".into(),
+            arguments_json: r#"{"path":"source.txt"}"#.into(),
+        }],
+        reasoning_items: vec![
+            serde_json::json!({"type":"reasoning","encrypted_content":"a".repeat(8192)}),
+        ],
+        ..Default::default()
+    }]);
+    let r = execute_delegation(
+        &c,
+        &ProviderConfig::default(),
+        &f.root.join("runs"),
+        &f.root.join("db"),
+        &gateway,
+    )
+    .unwrap();
+    assert_eq!(r.error_code.as_deref(), Some("CONTEXT_BUDGET_EXCEEDED"));
+    assert_eq!(r.usage.attempts, 1);
+}

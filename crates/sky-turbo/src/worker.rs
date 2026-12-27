@@ -162,13 +162,15 @@ pub fn build_initial_user_message(ws: &Workspace) -> String {
     out
 }
 
-fn estimate_context_bytes(system_prompt: &str, messages: &[ChatMessage]) -> usize {
-    let mut total = system_prompt.len();
-    for m in messages {
-        total += m.content.len();
-        for tc in &m.tool_calls {
-            total += tc.arguments_json.len();
-        }
+// Count retained content once when a message is appended. This is a
+// payload budget, not a token estimate or transport framing limit.
+fn message_bytes(m: &ChatMessage) -> usize {
+    let mut total = m.content.len() + m.role.len() + m.tool_call_id.as_ref().map_or(0, String::len);
+    for tc in &m.tool_calls {
+        total += tc.id.len() + tc.name.len() + tc.arguments_json.len();
+    }
+    for item in &m.reasoning_items {
+        total += item.to_string().len();
     }
     total
 }
@@ -650,6 +652,8 @@ fn execute_resolved<G: ModelGateway>(
             .max_output_tokens
             .min(ws.contract.max_output_tokens);
 
+        let mut ctx_bytes = system_prompt.len();
+        let mut counted = 0;
         for _ in 0..ws.contract.max_turns {
             if done {
                 break;
@@ -659,7 +663,8 @@ fn execute_resolved<G: ModelGateway>(
                 worker_err_msg = Some("output budget exhausted".into());
                 break;
             }
-            let ctx_bytes = estimate_context_bytes(system_prompt, &messages);
+            ctx_bytes += messages[counted..].iter().map(message_bytes).sum::<usize>();
+            counted = messages.len();
             if ctx_bytes > ws.contract.max_context_bytes {
                 worker_err_code = Some("CONTEXT_BUDGET_EXCEEDED".into());
                 worker_err_msg = Some(format!(
