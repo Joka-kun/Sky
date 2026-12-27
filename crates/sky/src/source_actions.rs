@@ -93,27 +93,49 @@ impl AppliedAction {
         }
     }
 }
-pub(crate) fn execute(producer: &mut Prepared, plan: &mut Plan) -> Outcome {
+
+pub(crate) struct ApplyWindow<'a> {
+    pub(crate) cancel: &'a std::sync::atomic::AtomicBool,
+    pub(crate) deadline: crate::model_client::Deadline,
+}
+
+impl ApplyWindow<'_> {
+    pub(crate) fn check(&self) -> Result<(), String> {
+        if self.cancel.load(std::sync::atomic::Ordering::Acquire) {
+            return Err("CANCELLED".into());
+        }
+        if std::time::Instant::now() >= self.deadline {
+            return Err("DEADLINE_EXCEEDED".into());
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn execute(
+    producer: &mut Prepared,
+    plan: &mut Plan,
+    mut window: Option<ApplyWindow<'_>>,
+) -> Result<Outcome, String> {
     if let Err(e) = plan.verify_current(producer) {
-        return Outcome {
+        return Ok(Outcome {
             status: "failed".to_string(),
             rollback: "not-needed".to_string(),
             error: Some(e),
             applied_paths: Vec::new(),
             compensated_paths: Vec::new(),
             indeterminate_paths: Vec::new(),
-        };
+        });
     }
     let rows: Vec<Row> = plan.rows().to_vec();
     if rows.is_empty() {
-        return Outcome {
+        return Ok(Outcome {
             status: "applied".to_string(),
             rollback: "not-needed".to_string(),
             error: None,
             applied_paths: Vec::new(),
             compensated_paths: Vec::new(),
             indeterminate_paths: Vec::new(),
-        };
+        });
     }
     let mut successful_actions: Vec<AppliedAction> = Vec::new();
     let mut applied_paths: Vec<String> = Vec::new();
@@ -133,22 +155,45 @@ pub(crate) fn execute(producer: &mut Prepared, plan: &mut Plan) -> Outcome {
                     deletion_metadata.insert(row.path().to_owned(), metadata);
                 }
                 Err(error) => {
-                    return compensate_and_fail(producer, plan, successful_actions, None, error);
+                    return Ok(compensate_and_fail(
+                        producer,
+                        plan,
+                        successful_actions,
+                        None,
+                        error,
+                    ));
                 }
             }
         }
     }
     for row in rows {
         if let Err(e) = plan.verify_current(producer) {
-            return compensate_and_fail(producer, plan, successful_actions, None, e);
+            return Ok(compensate_and_fail(
+                producer,
+                plan,
+                successful_actions,
+                None,
+                e,
+            ));
         }
         let delete_attrs = deletion_metadata.remove(row.path());
+        // Source scans and deletion preflight can outlast approval. Stop only
+        // before the first write. Later rows must finish or compensate together.
+        if let Some(window) = window.take() {
+            window.check()?;
+        }
         producer.ready = false;
         let action_result = apply_row(&producer.state.source, &row, delete_attrs.as_ref());
         let own_snap = match action_result {
             Ok(snap) => snap,
             Err(e) => {
-                return compensate_and_fail(producer, plan, successful_actions, Some(row), e);
+                return Ok(compensate_and_fail(
+                    producer,
+                    plan,
+                    successful_actions,
+                    Some(row),
+                    e,
+                ));
             }
         };
         let action = match (row.before(), &own_snap) {
@@ -172,20 +217,32 @@ pub(crate) fn execute(producer: &mut Prepared, plan: &mut Plan) -> Outcome {
         successful_actions.push(action);
         applied_paths.push(row.path().to_string());
         if let Err(e) = plan.record(producer, row.path(), own_snap) {
-            return compensate_and_fail(producer, plan, successful_actions, None, e);
+            return Ok(compensate_and_fail(
+                producer,
+                plan,
+                successful_actions,
+                None,
+                e,
+            ));
         }
     }
     if let Err(e) = plan.verify_current(producer) {
-        return compensate_and_fail(producer, plan, successful_actions, None, e);
+        return Ok(compensate_and_fail(
+            producer,
+            plan,
+            successful_actions,
+            None,
+            e,
+        ));
     }
-    Outcome {
+    Ok(Outcome {
         status: "applied".to_string(),
         rollback: "not-needed".to_string(),
         error: None,
         applied_paths,
         compensated_paths: Vec::new(),
         indeterminate_paths: Vec::new(),
-    }
+    })
 }
 fn compensate_and_fail(
     producer: &Prepared,
@@ -398,5 +455,110 @@ fn compensate_and_fail(
         applied_paths,
         compensated_paths,
         indeterminate_paths,
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod tests {
+    use super::*;
+    use crate::{artifacts::Package, envelope, json, sealed};
+    use std::fs;
+    use std::os::unix::fs::DirBuilderExt;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+    fn check_publication(stop: Option<&str>) {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+            "sky-source-actions-{}-{nonce}-{}",
+            std::process::id(),
+            stop.unwrap_or("control")
+        ));
+        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        let source = root.join("source");
+        fs::DirBuilder::new().mode(0o700).create(&source).unwrap();
+        fs::write(source.join("a.txt"), "keep me").unwrap();
+        fs::write(source.join("b.txt"), "original").unwrap();
+        let draft = sealed::parse_draft(
+            r#"{
+            "schema_version":2,"task_id":"apply-test","goal":"Update files.",
+            "inputs":["a.txt","b.txt"],"scope":{"write":["a.txt","b.txt"]},
+            "checks":["qa"],"commands":[],"context":{"summary":"Source apply test."},
+            "requirements":[{"source":"user","text":"Update files.","checks":["qa"]}],
+            "budgets":{"model_calls":8,"tool_calls":32,"seconds":120,"context_chars":128000}
+        }"#,
+        )
+        .unwrap();
+        let policy = sealed::parse_policy(r#"{
+            "read":["a.txt","b.txt"],"write":["a.txt","b.txt"],
+            "checks":[{"id":"qa","argv":["python3","-V"],"cwd":".","timeout":40}],
+            "commands":[],"budgets":{"model_calls":8,"tool_calls":32,"seconds":120,"context_chars":128000}
+        }"#).unwrap();
+        let sealed = envelope::seal(&source, &draft, &policy).unwrap();
+        let mut producer = Prepared::open(
+            &source,
+            &json::stringify(&sealed),
+            &policy,
+            &root.join("producer"),
+        )
+        .unwrap();
+        fs::remove_file(producer.workspace().join("a.txt")).unwrap();
+        fs::write(producer.workspace().join("b.txt"), "changed").unwrap();
+        let cancel = AtomicBool::new(false);
+        let package = Package::capture_native(&producer, &cancel).unwrap();
+        let _guard = producer.state.source.lock_apply().unwrap();
+        let mut plan = Plan::freeze(&producer, &package).unwrap();
+        assert_eq!(plan.rows().len(), 2);
+        plan.verify_current(&producer).unwrap();
+
+        // Simulate interruption between outer approval and source publication.
+        let mut window = ApplyWindow {
+            cancel: &cancel,
+            deadline: crate::model_client::Deadline::Unlimited,
+        };
+        window.check().unwrap();
+        match stop {
+            Some("CANCELLED") => cancel.store(true, Ordering::Release),
+            Some("DEADLINE_EXCEEDED") => window.deadline = Instant::now().into(),
+            _ => {}
+        }
+        let result = execute(&mut producer, &mut plan, Some(window));
+        let first = fs::read(source.join("a.txt")).ok();
+        let second = fs::read(source.join("b.txt")).unwrap();
+        let ready = producer.is_ready();
+        fs::remove_dir_all(&root).unwrap();
+        if let Some(reason) = stop {
+            assert_eq!(
+                first.as_deref(),
+                Some(&b"keep me"[..]),
+                "{reason}: {result:?}"
+            );
+            assert_eq!(second, b"original");
+            assert!(ready);
+            assert_eq!(result.unwrap_err(), reason);
+        } else {
+            assert_eq!(result.unwrap().status(), "applied");
+            assert!(first.is_none());
+            assert_eq!(second, b"changed");
+            assert!(!ready);
+        }
+    }
+
+    #[test]
+    fn cancelled_before_native_publication() {
+        check_publication(Some("CANCELLED"));
+    }
+
+    #[test]
+    fn expired_before_native_publication() {
+        check_publication(Some("DEADLINE_EXCEEDED"));
+    }
+
+    #[test]
+    fn uninterrupted_native_publication() {
+        check_publication(None);
     }
 }
