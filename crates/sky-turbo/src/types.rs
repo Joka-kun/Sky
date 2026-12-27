@@ -210,6 +210,15 @@ pub struct VerifiedArtifact {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsageSummary {
+    /// Worker gateway attempts, including failed requests. Never add reasoning to output.
+    #[serde(default)]
+    pub attempts: u64,
+    #[serde(default)]
+    pub reasoning_tokens: u64,
+    #[serde(default)]
+    pub missing_reasoning: u64,
+    #[serde(default)]
+    pub incomplete_usage: u64,
     pub turns: u64,
     pub input_tokens: u64,
     pub cached_input_tokens: u64,

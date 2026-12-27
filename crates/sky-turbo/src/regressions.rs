@@ -982,3 +982,24 @@ fn cancellation_during_inference_prevents_writes_and_retains_usage() {
     );
     assert!(!crate::store::cancel_run(&db, &c.project, "stop", crate::worker::now_ns()).unwrap());
 }
+
+#[test]
+fn separate_missing_counters_from_measured_zero_and_preserve_failed_attempts() {
+    let v = serde_json::json!({"usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":0},"output_tokens":29,"output_tokens_details":{"reasoning_tokens":17}}});
+    let raw = format!(
+        "data: {}",
+        serde_json::json!({"type":"response.completed","response":v})
+    );
+    let r = crate::chatgpt::parse_responses_sse(raw.as_bytes()).unwrap();
+    assert!(r.usage.counters_present);
+    assert_eq!(r.usage.reasoning_tokens, Some(17));
+    assert_eq!(r.usage.output_tokens, 29);
+    let mut partial = v;
+    partial["usage"]["input_tokens_details"] = serde_json::Value::Null;
+    assert!(!crate::provider::parse_openai_usage(&partial).counters_present);
+    let f = Fixture::new();
+    let r = f.run(&f.contract("unavailable"), false).unwrap();
+    assert_eq!(r.usage.attempts, 1);
+    assert_eq!(r.usage.incomplete_usage, 1);
+    assert_eq!(r.state, "FAILED");
+}

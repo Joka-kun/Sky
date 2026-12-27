@@ -670,6 +670,7 @@ fn execute_resolved<G: ModelGateway>(
             }
 
             ensure_active()?;
+            usage.attempts += 1;
             let turn_resp = match gateway.complete(
                 provider,
                 system_prompt,
@@ -679,6 +680,8 @@ fn execute_resolved<G: ModelGateway>(
             ) {
                 Ok(r) => r,
                 Err(e) => {
+                    usage.incomplete_usage += 1;
+                    usage.missing_reasoning += 1;
                     worker_err_code = Some(e.code().into());
                     worker_err_msg = Some(e.to_string());
                     break;
@@ -686,6 +689,11 @@ fn execute_resolved<G: ModelGateway>(
             };
 
             usage.turns += 1;
+            usage.incomplete_usage += u64::from(!turn_resp.usage.counters_present);
+            match turn_resp.usage.reasoning_tokens {
+                Some(n) => usage.reasoning_tokens = usage.reasoning_tokens.saturating_add(n),
+                None => usage.missing_reasoning += 1,
+            }
             usage.input_tokens = usage
                 .input_tokens
                 .saturating_add(turn_resp.usage.input_tokens);

@@ -52,6 +52,11 @@ fn format_mcp_receipt(rec: &Receipt) -> Value {
         "usage".into(),
         json!({
             "turns": rec.usage.turns,
+            "attempts": rec.usage.attempts,
+            "incomplete_usage":rec.usage.incomplete_usage,
+            "reasoning":rec.usage.reasoning_tokens,
+            "missing_reasoning":rec.usage.missing_reasoning,
+            "tools":rec.usage.tool_calls,
             "in": rec.usage.input_tokens,
             "cached": rec.usage.cached_input_tokens,
             "out": rec.usage.output_tokens,

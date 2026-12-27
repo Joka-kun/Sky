@@ -39,6 +39,10 @@ pub struct ChatMessage {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TokenUsage {
+    #[serde(default)]
+    pub reasoning_tokens: Option<u64>,
+    #[serde(default)]
+    pub counters_present: bool,
     pub input_tokens: u64,
     pub cached_input_tokens: u64,
     pub output_tokens: u64,
@@ -250,6 +254,7 @@ impl ModelGateway for MeteredGateway {
                 input_tokens,
                 cached_input_tokens,
                 output_tokens,
+                ..Default::default()
             },
             ..resp
         })
@@ -458,7 +463,7 @@ pub fn encode_openai_request(
     req
 }
 
-fn parse_openai_usage(v: &Value) -> TokenUsage {
+pub(crate) fn parse_openai_usage(v: &Value) -> TokenUsage {
     let Some(u) = v.get("usage") else {
         return TokenUsage::default();
     };
@@ -479,6 +484,23 @@ fn parse_openai_usage(v: &Value) -> TokenUsage {
         .and_then(Value::as_u64)
         .unwrap_or(0);
     TokenUsage {
+        counters_present: u
+            .get("prompt_tokens")
+            .or_else(|| u.get("input_tokens"))
+            .is_some_and(Value::is_u64)
+            && u.get("completion_tokens")
+                .or_else(|| u.get("output_tokens"))
+                .is_some_and(Value::is_u64)
+            && u.get("prompt_tokens_details")
+                .or_else(|| u.get("input_tokens_details"))
+                .and_then(|d| d.get("cached_tokens"))
+                .is_some_and(Value::is_u64)
+            && cached <= inp,
+        reasoning_tokens: u
+            .get("completion_tokens_details")
+            .or_else(|| u.get("output_tokens_details"))
+            .and_then(|d| d.get("reasoning_tokens"))
+            .and_then(Value::as_u64),
         input_tokens: inp,
         cached_input_tokens: cached,
         output_tokens: out,
@@ -687,6 +709,15 @@ pub fn parse_anthropic_response(raw: &str) -> SkyResult<ModelTurnResponse> {
     let usage = v
         .get("usage")
         .map(|u| TokenUsage {
+            counters_present: [
+                "input_tokens",
+                "output_tokens",
+                "cache_read_input_tokens",
+                "cache_creation_input_tokens",
+            ]
+            .iter()
+            .all(|k| u.get(k).is_some_and(Value::is_u64)),
+            reasoning_tokens: None,
             input_tokens: [
                 "input_tokens",
                 "cache_read_input_tokens",

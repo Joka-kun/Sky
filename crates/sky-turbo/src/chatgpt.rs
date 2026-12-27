@@ -1,4 +1,4 @@
-use crate::provider::{ChatMessage, ModelTurnResponse, TokenUsage, ToolCall};
+use crate::provider::{ChatMessage, ModelTurnResponse, ToolCall};
 use crate::types::{ProviderConfig, SkyError, SkyResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -331,18 +331,7 @@ pub fn parse_responses_sse<R: BufRead>(reader: R) -> SkyResult<ModelTurnResponse
         }
     }
 
-    let usage = resp
-        .get("usage")
-        .map(|u| TokenUsage {
-            input_tokens: u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0),
-            cached_input_tokens: u
-                .get("input_tokens_details")
-                .and_then(|d| d.get("cached_tokens"))
-                .and_then(Value::as_u64)
-                .unwrap_or(0),
-            output_tokens: u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0),
-        })
-        .unwrap_or_default();
+    let usage = crate::provider::parse_openai_usage(&resp);
 
     let finish_reason =
         if incomplete || resp.get("status").and_then(Value::as_str) == Some("incomplete") {
