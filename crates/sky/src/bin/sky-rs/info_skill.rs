@@ -126,12 +126,21 @@ fn register_inner(path: &Path, receipt: &Path, limit: usize) -> Result<&'static 
     result
 }
 
-pub(super) fn detach(home: &Path, receipt: &JsonValue) {
-    let path = home.join(FILE);
-    let digest = sky::sha256::hex(BODY);
-    if util::get_str(receipt, KEY) == Some(&digest)
-        && util::remove_operator_file(&path, &digest, MAX_BYTES).is_ok()
+pub(super) fn detach(base: &Path, home: &Path, receipt: &JsonValue) {
+    let Some(digest) = util::get_str(receipt, KEY) else {
+        return;
+    };
+    // A newer executable may unregister an older, verified installation.
+    // Accept its bundled skill only when the profile receipt agrees. The
+    // final digest check below still preserves any edits in the profile.
+    if digest != sky::sha256::hex(BODY)
+        && !util::read_json(&base.join("INSTALL.json"), 8192)
+            .is_ok_and(|marker| util::get_str(&marker, KEY) == Some(digest))
     {
+        return;
+    }
+    let path = home.join(FILE);
+    if util::remove_operator_file(&path, digest, MAX_BYTES).is_ok() {
         // No recursive deletion. A sibling file keeps its directory.
         let _ = fs::remove_dir(path.parent().unwrap());
     }

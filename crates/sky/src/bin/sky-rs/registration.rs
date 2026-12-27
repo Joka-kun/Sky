@@ -589,7 +589,7 @@ pub fn unregister(base: &Path) -> Result<JsonValue, String> {
     )? {
         return Err("Active Sky entry changed during removal".into());
     }
-    info_skill::detach(path.parent().ok_or("Missing Codex home")?, &record);
+    info_skill::detach(base, path.parent().ok_or("Missing Codex home")?, &record);
     util::remove_operator_file(&receipt, &sky::sha256::hex(&bytes), MAX_CONFIG_BYTES)?;
     Ok(util::obj(vec![
         ("ok", JsonValue::Bool(true)),
@@ -622,7 +622,7 @@ pub fn detach(base: &Path) -> Result<(), String> {
                 created,
                 util::get_str(&record, "wait_origin"),
             )? {
-                info_skill::detach(path.parent().ok_or("Missing Codex home")?, &record);
+                info_skill::detach(base, path.parent().ok_or("Missing Codex home")?, &record);
             }
         }
     } else if base.join("config.json").is_file() {

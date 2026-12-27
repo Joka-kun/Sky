@@ -101,10 +101,13 @@ def check_upgrade(previous, candidate, root):
     prior_hook = cli(first, "--version")["version"] in ("0.1.0-beta.5.0.8", "0.1.0-beta.5.0.9", "0.1.0-beta.5.0.10")
     if prior_hook:
         old_hooks = (home / "hooks.json").read_bytes()
+        skill = Path("skills/sky-info/SKILL.md")
+        old_skill = (home / skill).read_bytes()
         cli(current, "agent-config", "--base", new, "--codex", "--unregister", rejected=True)
         require(config.read_bytes() == old_config, "Wrong prefix changed the active profile")
         cli(current, "agent-config", "--base", old, "--codex", "--unregister")
         require(config.read_bytes() == initial, "Removing the old MCP touched other settings")
+        require(not (home / skill).exists(), "Previous managed skill left in the profile")
         cli(current, "agent-config", "--base", new, "--codex")
     else:
         # Legacy upgrades used the documented manual replacement of this table.
@@ -114,6 +117,8 @@ def check_upgrade(previous, candidate, root):
     for _ in range(2):
         installed = cli(current, "agent-config", "--base", new, "--codex")
         require(config.read_bytes() == merged, "Registration is not idempotent")
+    if prior_hook:
+        require((home / skill).read_bytes() == (new / skill).read_bytes(), "Stale profile skill")
     require(installed["info_hook"]["status"] == "registered", "Missing Sky info hook")
 
     def skill_context():
@@ -139,8 +144,15 @@ def check_upgrade(previous, candidate, root):
     cli(first, "agent-config", "--base", old, "--codex")
     if prior_hook:
         require((home / "hooks.json").read_bytes() == old_hooks, "Rollback changed the previous hook")
+        require((home / skill).read_bytes() == old_skill, "Rollback changed the previous skill")
     require(config.read_bytes() == old_config, "Rollback changed the previous registration")
     require(not skill_context(), "Inactive Sky installation still injects skill on rollback")
+    if prior_hook:
+        # Exercise removal again after rollback, this time with an operator edit.
+        edited = old_skill + b"\nLocal customization\n"
+        (home / skill).write_bytes(edited)
+        cli(current, "agent-config", "--base", old, "--codex", "--unregister")
+        require((home / skill).read_bytes() == edited, "Removed a customized profile skill")
     return {"from": cli(first, "--version")["version"],
             "to": cli(current, "--version")["version"], "rollback": True, "hook_silent_after_rollback": True}
 
