@@ -80,14 +80,14 @@ jobs:
           "$smoke/installed/bin/$BINARY" agent-config --base "$smoke/installed" --codex
           "$smoke/installed/bin/$BINARY" agent-config --base "$smoke/installed" --codex
           python -c 'import os, pathlib, tomllib; c = tomllib.loads((pathlib.Path(os.environ["CODEX_HOME"]) / "config.toml").read_text()); assert c["model"] == "fixture"; assert "--session-projects" in c["mcp_servers"]["sky"]["args"]'
-      - name: Verify upgrade and rollback from 4.9, 4.9.1, 4.9.2, 5.0.2, 5.0.3, 5.0.4, 5.0.5, 5.0.6, 5.0.7, 5.0.8 and 5.0.9
+      - name: Verify upgrade and rollback from 4.9, 4.9.1, 4.9.2, 5.0.2, 5.0.3, 5.0.4, 5.0.5, 5.0.6, 5.0.7, 5.0.8, 5.0.9 and 5.0.10
         shell: bash
         env:
           PLATFORM: ${{ matrix.platform }}
           BINARY: ${{ matrix.binary }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          for previous in 4.9 4.9.1 4.9.2 5.0.2 5.0.3 5.0.4 5.0.5 5.0.6 5.0.7 5.0.8 5.0.9; do
+          for previous in 4.9 4.9.1 4.9.2 5.0.2 5.0.3 5.0.4 5.0.5 5.0.6 5.0.7 5.0.8 5.0.9 5.0.10; do
             name="sky-native-0.1.0-beta.${previous}-$PLATFORM.tar.gz"
             archive="$RUNNER_TEMP/$name"
             url="https://github.com/teo-nex/Sky/releases/download/v0.1.0-beta.${previous}/$name"
@@ -105,6 +105,7 @@ jobs:
                 5.0.7) run_id=50382243387 ;;
                 5.0.8) run_id=50579939723 ;;
                 5.0.9) run_id=50636021204 ;;
+                5.0.10) run_id=50677023539 ;;
                 *) exit 1 ;;
               esac
               previous_dir="$RUNNER_TEMP/sky-previous-$previous"
