@@ -223,7 +223,14 @@ impl ToolExecOutcome {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static VERIFICATIONS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 fn run_verification_for_ws(ws: &Workspace, db_path: &Path) -> SkyResult<(Vec<CheckResult>, u64)> {
+    #[cfg(test)]
+    VERIFICATIONS.set(VERIFICATIONS.get() + 1);
     let fp = fingerprint_scope_files(ws)?;
     let result = if ws.contract.enable_cache {
         run_checks_cached(
@@ -300,7 +307,7 @@ fn execute_batch_edit_verify(ws: &Workspace, args: &Value, db_path: &Path) -> To
                     output: format!("APPLIED {applied} edit(s); CHECKS FAILED:\n{diag}"),
                     finished: false,
                     summary: String::new(),
-                    verified_checks: None,
+                    verified_checks: Some(checks),
                     check_cache_hits: hits,
                 }
             }
@@ -381,7 +388,7 @@ fn execute_compute_and_verify(ws: &Workspace, args: &Value, db_path: &Path) -> T
                     ),
                     finished: false,
                     summary: String::new(),
-                    verified_checks: None,
+                    verified_checks: Some(checks),
                     check_cache_hits: hits,
                 }
             }
@@ -745,7 +752,12 @@ fn execute_resolved<G: ModelGateway>(
                 // A successful inspection cannot repair an earlier failed edit.
                 match outcome.effect {
                     ToolEffect::Failed => unresolved_error = true,
-                    ToolEffect::Wrote => unresolved_error = false,
+                    ToolEffect::Wrote => {
+                        // A failed fused check is definitive until another write.
+                        // A plain edit must invalidate any previous verification.
+                        fused_checks = outcome.verified_checks;
+                        unresolved_error = false;
+                    }
                     ToolEffect::NoWrite => {}
                 }
                 messages.push(ChatMessage {
@@ -755,9 +767,6 @@ fn execute_resolved<G: ModelGateway>(
                     tool_calls: Vec::new(),
                     reasoning_items: Vec::new(),
                 });
-                if let Some(vc) = outcome.verified_checks {
-                    fused_checks = Some(vc);
-                }
                 if outcome.finished {
                     final_summary = outcome.summary;
                     done = true;

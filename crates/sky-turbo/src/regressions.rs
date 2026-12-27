@@ -1066,3 +1066,47 @@ fn oversized_text_reads_preserve_utf8_and_offer_a_continuation() {
     let line = read_scoped(&ws, "large.csv", 0, 0).unwrap();
     assert!(line.len() < 6000 && line.contains("line truncated"));
 }
+
+#[test]
+fn failed_verification_runs_once_until_another_edit() {
+    use crate::worker::VERIFICATIONS;
+    let f = Fixture::new();
+    let turn = |name: &str, args: &str| ModelTurnResponse {
+        tool_calls: vec![ToolCall {
+            name: name.into(),
+            id: name.into(),
+            arguments_json: args.into(),
+        }],
+        ..Default::default()
+    };
+    let failed = turn(
+        "batch_edit_verify",
+        r#"{"edits":[{"path":"source.txt","content":"wrong"}]}"#,
+    );
+    let read = turn("code_read", r#"{"path":"source.txt"}"#);
+    let finish = turn("finish", "{}");
+    for repair in [false, true] {
+        let mut c = f.contract(if repair { "repair" } else { "abandon" });
+        c.enable_cache = false;
+        let mut replies = vec![failed.clone(), read.clone()];
+        if repair {
+            replies.push(turn(
+                "code_write",
+                r#"{"path":"source.txt","content":"after"}"#,
+            ));
+        }
+        replies.push(finish.clone());
+        VERIFICATIONS.set(0);
+        let receipt = execute_delegation(
+            &c,
+            &ProviderConfig::default(),
+            &f.root.join("runs"),
+            &f.root.join("db"),
+            &ScriptedGateway::new(replies),
+        )
+        .unwrap();
+        assert_eq!(receipt.state, if repair { "SUCCEEDED" } else { "FAILED" });
+        assert_eq!(receipt.apply_token.is_some(), repair);
+        assert_eq!(VERIFICATIONS.get(), if repair { 2 } else { 1 });
+    }
+}
