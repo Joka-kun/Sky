@@ -19,7 +19,8 @@ From this checkout with stable Rust, run the following in a POSIX shell. The com
 ~~~sh
 cargo build --locked --release --manifest-path crates/sky/Cargo.toml --features standalone-client --bin sky-rs
 BIN="${CARGO_TARGET_DIR:-crates/sky/target}/release/sky-rs"
-TEST_DIR="$(mktemp -d)"
+TEST_DIR="$(mktemp -d)" || exit 1
+TEST_DIR="$(cd "$TEST_DIR" && pwd -P)" || exit 1
 "$BIN" --version
 "$BIN" install --prefix "$TEST_DIR/classic" --no-telemetry
 "$TEST_DIR/classic/bin/sky-rs" verify
