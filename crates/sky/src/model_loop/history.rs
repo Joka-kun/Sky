@@ -41,11 +41,15 @@ const COMMITTED_REASONING_MAX_BYTES: usize = 16 * 1024;
 const REASONING_ELISION: &str = "[earlier reasoning omitted]\n";
 
 pub(super) fn committed_reasoning(reasoning: &str) -> Cow<'_, str> {
-    if escaped_str_len(reasoning, COMMITTED_REASONING_MAX_BYTES).is_ok() {
+    bounded_reasoning(reasoning, COMMITTED_REASONING_MAX_BYTES)
+}
+
+pub(super) fn bounded_reasoning(reasoning: &str, max_bytes: usize) -> Cow<'_, str> {
+    if escaped_str_len(reasoning, max_bytes).is_ok() {
         return Cow::Borrowed(reasoning);
     }
 
-    // COMMITTED_REASONING_MAX_BYTES is a serialized-string budget, including
+    // The limit is a serialized-string budget, including
     // the surrounding quotes and JSON escaping. Otherwise a control-heavy
     // chain could occupy up to six times its raw UTF-8 length in history.
     let marker_cost: usize = REASONING_ELISION.chars().map(escaped_char_len).sum();
@@ -53,7 +57,7 @@ pub(super) fn committed_reasoning(reasoning: &str) -> Cow<'_, str> {
     let mut start = reasoning.len();
     for (index, ch) in reasoning.char_indices().rev() {
         let cost = escaped_char_len(ch);
-        if 2 + marker_cost + suffix_cost + cost > COMMITTED_REASONING_MAX_BYTES {
+        if 2 + marker_cost + suffix_cost + cost > max_bytes {
             break;
         }
         suffix_cost += cost;

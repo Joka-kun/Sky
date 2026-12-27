@@ -1,0 +1,307 @@
+// Sky by NEXCORE · Created by Teo
+// Copyright (c) 2026 Teo
+// SPDX-License-Identifier: MPL-2.0
+
+//! A second, local history admission on overflow. Never reissue a tool or model call.
+use super::*;
+
+pub(super) const TAIL_BYTES: usize = 2048;
+
+impl Session<'_> {
+    // Call only for atomic history operations. Budget checks, tool execution
+    // and call accounting stay outside. The normal path never clones history.
+    pub(super) fn with_pressure_relief(
+        &mut self,
+        mut admit: impl FnMut(&mut Self, bool) -> Step,
+    ) -> Step {
+        match admit(self, false) {
+            Err(error) if error == CONTEXT_LIMIT => {}
+            other => return other,
+        }
+        let original = self.messages.clone();
+        if let JsonValue::Array(items) = &mut self.messages {
+            for message in items.iter_mut().skip(self.initial_messages) {
+                if message.get("role").and_then(JsonValue::as_str) == Some("assistant")
+                    && let JsonValue::Object(fields) = message
+                    && let Some((_, JsonValue::String(text))) =
+                        fields.iter_mut().find(|(k, _)| k == "reasoning_content")
+                    && let std::borrow::Cow::Owned(tail) = bounded_reasoning(text, TAIL_BYTES)
+                {
+                    *text = tail;
+                }
+            }
+        }
+        self.notice.invalidate_cache();
+        let result = admit(self, true);
+        if result.is_err() {
+            self.messages = original;
+            self.notice.invalidate_cache();
+        }
+        result
+    }
+}
+
+// A large search batch can overflow even with no older reads left. Bound
+// only its model-facing excerpts. Raw receipts retain every byte for audit.
+pub(super) fn compact_results(
+    turn: &one_turn::Outcome,
+    checks: &[String],
+    budget: usize,
+) -> Result<Vec<JsonValue>, String> {
+    turn.tool_calls
+        .iter()
+        .zip(&turn.tool_results)
+        .map(|(call, raw)| {
+            let mut result = crate::model_tool_result::project(call, raw, checks, budget)?;
+            if call.name == "code_search"
+                && result.get("ok").and_then(JsonValue::as_bool) == Some(true)
+                && let JsonValue::Object(fields) = &mut result
+                && let Some((_, JsonValue::String(text))) =
+                    fields.iter_mut().find(|(key, _)| key == "text")
+                && text.len() > 2048
+            {
+                text.truncate(text.floor_char_boundary(2048));
+                text.push_str(
+                    "\n[Search excerpt truncated for context. Narrow the query or path.]",
+                );
+                let (_, truncated) = fields
+                    .iter_mut()
+                    .find(|(key, _)| key == "truncated")
+                    .ok_or(PROTOCOL_ERROR)?;
+                *truncated = JsonValue::Bool(true);
+            }
+            Ok(result)
+        })
+        .collect()
+}
+
+// Look only at validated outcomes. Never copy input, arguments or provider
+// text into the guidance. An intervening successful call resets the streak.
+pub(super) fn repeated_invalid_compute(turns: &[one_turn::Outcome]) -> Option<&'static str> {
+    let calls = turns
+        .iter()
+        .rev()
+        .flat_map(|t| t.tool_calls.iter().zip(&t.tool_results).rev());
+    let count = calls
+        .take_while(|(call, result)| {
+            call.name == "code_compute"
+                && result.get("ok").and_then(JsonValue::as_bool) == Some(false)
+                && result.get("code").and_then(JsonValue::as_str) == Some("INVALID_ARGUMENTS")
+        })
+        .count();
+    (count == 2 || count == 4).then_some("Repeated invalid code_compute calls. Check its schema and the last error. Each call starts fresh. Try a single small expression with a granted input or use the existing evidence and move on. Reserve calls for editing and verification.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn session(max_context_bytes: usize) -> Session<'static> {
+        Session {
+            limits: Limits {
+                max_turns: 4,
+                max_tool_calls: 8,
+                max_context_bytes,
+            },
+            submission: Submission::Optional,
+            messages: json::parse(r#"[{"role":"user","content":"task"}]"#).unwrap(),
+            initial_messages: 1,
+            turns: vec![],
+            used_calls: 0,
+            notice: BudgetNotices::default(),
+            repair_hints: vec![],
+            corrections: Corrections::default(),
+            review_round: 0,
+        }
+    }
+
+    fn exhausted() -> one_turn::Outcome {
+        one_turn::Outcome {
+            rejected_tool_turn: None,
+            content: Some(String::new()),
+            reasoning_content: None,
+            finish_reason: Some("length".into()),
+            usage: None,
+            tool_calls: vec![],
+            tool_results: vec![],
+            error: Some(OUTPUT_LIMIT.into()),
+        }
+    }
+
+    #[test]
+    fn repeat_guidance_stops_after_progress_and_ignores_other_tools() {
+        let attempt = |tool: &str, ok: bool| {
+            let mut t = exhausted();
+            t.error = None;
+            t.tool_calls.push(crate::stream_turn::ToolCall {
+                id: "c".into(),
+                index: 0,
+                name: tool.into(),
+                arguments: JsonValue::Object(vec![]),
+            });
+            t.tool_results.push(
+                json::parse(&format!(r#"{{"ok":{ok},"code":"INVALID_ARGUMENTS"}}"#)).unwrap(),
+            );
+            t
+        };
+        let invalid = || attempt("code_compute", false);
+        assert!(repeated_invalid_compute(&[invalid()]).is_none());
+        assert!(repeated_invalid_compute(&[invalid(), invalid()]).is_some());
+        assert!(
+            repeated_invalid_compute(&[invalid(), invalid(), attempt("code_compute", true)])
+                .is_none()
+        );
+        assert!(repeated_invalid_compute(&[invalid(), attempt("code_read", false)]).is_none());
+    }
+
+    #[test]
+    fn empty_length_does_not_invent_an_assistant_or_extend_retry_budget() {
+        let mut s = session(2048);
+        let turn = exhausted();
+        for _ in 0..2 {
+            assert!(matches!(
+                s.with_pressure_relief(|s, compact| s.correct_invalid(
+                    &turn,
+                    OUTPUT_LIMIT,
+                    compact
+                )),
+                Ok(Next::Retry)
+            ));
+        }
+        let items = s.messages.as_array().unwrap();
+        assert_eq!(items.len(), 3);
+        assert!(
+            items
+                .iter()
+                .all(|m| m.get("role").unwrap().as_str() == Some("user"))
+        );
+        assert_ne!(items[1], items[2]);
+        assert!(
+            matches!(s.correct_invalid(&turn, OUTPUT_LIMIT, false), Err(e) if e == OUTPUT_LIMIT)
+        );
+        assert_eq!(s.used_calls, 0);
+    }
+
+    #[test]
+    fn correction_preserves_original_turn_and_protected_prefix_and_fails_atomically() {
+        let mut s = session(16000);
+        let mut turn = exhausted();
+        turn.reasoning_content = Some("я\n".repeat(3000));
+        assert!(s.correct_invalid(&turn, OUTPUT_LIMIT, false).is_ok());
+        let original = s.messages.clone();
+        let raw_len = json::stringify(&original).len();
+        assert!(raw_len > 8000);
+        s.initial_messages = original.as_array().unwrap().len();
+        s.limits.max_context_bytes = raw_len + 5;
+        let correct =
+            |s: &mut Session<'_>, compact| s.correct_invalid(&turn, OUTPUT_LIMIT, compact);
+        assert!(matches!(s.with_pressure_relief(correct), Err(e) if e == CONTEXT_LIMIT));
+        assert_eq!(s.messages, original);
+        s.limits.max_context_bytes = raw_len + 3000;
+        assert!(s.with_pressure_relief(correct).is_ok());
+        assert_eq!(
+            &s.messages.as_array().unwrap()[..s.initial_messages],
+            original.as_array().unwrap()
+        );
+        assert_eq!(turn.reasoning_content.unwrap(), "я\n".repeat(3000));
+        assert!(json::stringify(&s.messages).len() <= s.limits.max_context_bytes);
+    }
+
+    #[test]
+    fn old_generated_reasoning_releases_space_and_cache_stays_exact() {
+        let mut s = session(20000);
+        let mut turn = exhausted();
+        turn.reasoning_content = Some("r".repeat(12000));
+        assert!(s.correct_invalid(&turn, OUTPUT_LIMIT, false).is_ok());
+        let feedback = JsonValue::String("x".repeat(12000));
+        let append = |s: &mut Session<'_>, _| {
+            s.append_feedback(None, feedback.clone())?;
+            Ok(Next::Retry)
+        };
+        assert!(s.with_pressure_relief(append).is_ok());
+        let items = s.messages.as_array().unwrap();
+        assert!(
+            items[1]
+                .get("reasoning_content")
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .len()
+                <= TAIL_BYTES
+        );
+        assert_eq!(items.last(), Some(&feedback));
+        let original = s.messages.clone();
+        s.limits.max_context_bytes = json::stringify(&original).len() + 3;
+        assert!(s.append_feedback(None, JsonValue::Null).is_err());
+        assert_eq!(s.messages, original);
+        s.limits.max_context_bytes += 2;
+        assert!(s.append_feedback(None, JsonValue::Null).is_ok());
+        assert_eq!(
+            json::stringify(&s.messages).len(),
+            s.limits.max_context_bytes
+        );
+    }
+
+    #[test]
+    fn large_search_batch_preserves_ids_and_raw_results_and_revalidates() {
+        let mut s = session(32000);
+        let mut turn = exhausted();
+        turn.error = None;
+        turn.finish_reason = Some("tool_calls".into());
+        for index in 0..8 {
+            let id = format!("search-{index}");
+            turn.tool_calls.push(crate::stream_turn::ToolCall {
+                id: id.clone(),
+                index,
+                name: "code_search".into(),
+                arguments: json::parse(r#"{"query":"foo"}"#).unwrap(),
+            });
+            turn.tool_results.push(
+                json::parse(&format!(
+                    r#"{{"ok":true,"id":"{id}","text":"{}","truncated":false,"revision":"{}"}}"#,
+                    "あ".repeat(3000),
+                    "a".repeat(64)
+                ))
+                .unwrap(),
+            );
+        }
+        let original = turn.tool_results.clone();
+        let cancel = AtomicBool::new(false);
+        let step = s.with_pressure_relief(|s, compact| {
+            let projected = if compact {
+                compact_results(&turn, &[], 32000)?
+            } else {
+                original.clone()
+            };
+            commit_projected_tool_turn(
+                &mut s.notice,
+                &mut s.messages,
+                &turn,
+                projected,
+                false,
+                CommitLimits {
+                    budget: 32000,
+                    deadline: Deadline::Unlimited,
+                    cancel: &cancel,
+                },
+            )
+            .map(Next::Committed)
+            .map_err(str::to_owned)
+        });
+        assert!(matches!(step, Ok(Next::Committed(ToolTurn::Continue))));
+        let items = s.messages.as_array().unwrap();
+        assert_eq!(items.len(), 10);
+        for (msg, call) in items[2..].iter().zip(&turn.tool_calls) {
+            let projected = json::parse(msg.get("content").unwrap().as_str().unwrap()).unwrap();
+            assert_eq!(
+                projected.get("id").unwrap().as_str(),
+                Some(call.id.as_str())
+            );
+            assert_eq!(projected.get("truncated"), Some(&JsonValue::Bool(true)));
+            crate::model_tool_result::validate(call, &projected, &[], 32000).unwrap();
+        }
+        assert!(json::stringify(&s.messages).len() <= 32000);
+        assert_eq!(original, turn.tool_results);
+        turn.tool_calls[0].id = "mismatch".into();
+        assert!(matches!(compact_results(&turn,&[],32000),Err(e) if e==PROTOCOL_ERROR));
+    }
+}
