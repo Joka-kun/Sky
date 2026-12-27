@@ -102,3 +102,27 @@ python3 -B crates/sky-turbo/tests/mcp_cli.py "$TURBO"
 On Windows with Docker ready, run the same Cargo test command and `python -B crates/sky-turbo/tests/mcp_cli.py $turbo`. Without Docker, use `cargo test --locked --manifest-path crates/sky-turbo/Cargo.toml windows_offline` and `python -B crates/sky-turbo/tests/mcp_cli.py $turbo --windows-offline` to check local paths and refusal before provider access.
 
 The MCP test uses a loopback fixture. `bench` uses scripted tool calls, measures local time and estimates token costs and end-to-end latency. It cannot establish savings on your provider. For a live comparison, include parent and worker usage, retries, cache pricing, time and acceptance on identical tasks. See [benchmark methodology](../../docs/BENCHMARKS.md) and [the original contribution by tohumi](https://github.com/teo-nex/Sky/pull/103).
+
+## Optional assignment preview for the parent
+
+When an assignment is already approved for the parent model, a Python host can
+include a short preview before the first tool call. Import the helper from
+`crates/sky-turbo/host` and pass the approved UTF-8 bytes directly.
+
+```python
+from assignment_preview import assignment_preview
+
+prompt += assignment_preview(approved_assignment)
+```
+
+The helper performs no file access. It labels the text as untrusted, quotes it
+as JSON and includes up to 1024 source bytes. Longer inputs use the first and
+last 512 bytes trimmed to UTF-8 boundaries and set `complete` to false.
+Empty, NUL-containing, invalid UTF-8 and oversized JSON payloads are omitted.
+Keep the original assignment accessible. A partial preview can omit critical
+requirements. Never include check-only files, private inputs or credentials.
+The host must enforce permissions independently of the prompt. The helper is
+opt-in and does not change the worker executable, grants or checks.
+
+Run `python3 -B crates/sky-turbo/tests/test_assignment_preview.py` from the
+repository root to verify the adapter locally.
