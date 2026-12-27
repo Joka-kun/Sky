@@ -349,20 +349,8 @@ impl Run<'_> {
                 .and_then(|message| terminal_error_code(message.split(':').next()?))
         }) {
             util::set_field(&mut result, "error_code", s(code));
-            if code == "CHECK_BACKEND_FAILED" {
-                util::set_field(
-                    &mut result,
-                    "next_step",
-                    s("Run sky doctor and inspect check_start/check_done in the run events."),
-                );
-            } else if code == sky::model_loop::NO_VERIFY_PROGRESS {
-                util::set_field(
-                    &mut result,
-                    "next_step",
-                    s(
-                        "Repeated check failure. Inspect last_failed_check and the affected inputs. Change the approach or supply missing fixtures before retrying. Keep the checks intact.",
-                    ),
-                );
+            if let Some(hint) = failure_next_step(code) {
+                util::set_field(&mut result, "next_step", s(hint));
             }
         }
         if let Some(value) = &accepted {
@@ -500,5 +488,23 @@ impl Run<'_> {
             1
         };
         Ok((result, code))
+    }
+}
+
+pub(super) fn failure_next_step(code: &str) -> Option<&'static str> {
+    match code {
+        "CHECK_BACKEND_FAILED" => {
+            Some("Run sky doctor and inspect check_start/check_done in the run events.")
+        }
+        sky::model_loop::NO_VERIFY_PROGRESS => Some(
+            "Repeated check failure. Inspect last_failed_check and the affected inputs. Change the approach or supply missing fixtures before retrying. Keep the checks intact.",
+        ),
+        sky::model_loop::SESSION_TERMINAL => Some(
+            "Worker session ended before checks passed. Inspect evidence_directory or split the task into a smaller module scope with focused checks before retrying.",
+        ),
+        "TURN_BUDGET_EXCEEDED" | "TOOL_BUDGET_EXCEEDED" => Some(
+            "Worker exhausted its step budget before checks passed. Split the task into smaller module-scoped delegations with focused checks.",
+        ),
+        _ => None,
     }
 }

@@ -19,7 +19,7 @@ mod source_set;
 use requests::Catalog;
 
 const GUIDE: &str = concat!(
-    "Code, test or review a PR in a copy. For PRs, read a pinned diff and create only a report. Use a unique ID, focused checks and exact paths or source_set without pre-reading. ",
+    "Code, test or review a PR in a copy. For PRs, read a pinned diff and create only a report. Keep each delegation focused on one module or small file set; use a unique ID, focused checks and exact paths or source_set without pre-reading. ",
     "Require SUCCEEDED. Inspect scope, check results and relevant diff. No routine second review or auto-apply."
 );
 #[cfg(test)]

@@ -52,7 +52,7 @@ pub fn endpoint(base: &str, provider: &str) -> Result<net::Url, String> {
 }
 
 enum Upstream {
-    Remote(net::Url, String, Option<String>),
+    Remote(net::Url, String, Option<String>, Option<String>),
     Responses(ResponsesEndpoint),
     Relay(super::relay::Relay),
 }
@@ -66,6 +66,29 @@ impl Upstream {
     fn omit_none_effort(&self) -> bool {
         matches!(self, Self::Remote(..))
     }
+
+    fn prompt_cache_key(&self) -> Option<&str> {
+        match self {
+            Self::Remote(_, _, _, cache_key) => cache_key.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+/// Generate a per-bridge random hex identifier stable for one worker conversation
+/// that reveals nothing about the run or the credential.
+fn random_conversation_id() -> Option<String> {
+    let mut bytes = [0u8; 16];
+    sky::secutil::fill_random(&mut bytes).ok()?;
+    Some(sky::sha256::hex(&bytes))
+}
+
+/// Standard OpenAI `prompt_cache_key` keeps KV-cache affinity across turns on
+/// `api.openai.com` and local OpenAI-compatible gateways without sending an
+/// unrecognized field to unrelated third-party providers.
+fn supports_openai_prompt_cache_key(url: &net::Url, provider: &str) -> bool {
+    provider != "opencode-go"
+        && (url.host.eq_ignore_ascii_case("api.openai.com") || url.is_loopback())
 }
 
 /// OpenCode Go routes and prompt-caches per conversation and rejects a request
@@ -73,9 +96,7 @@ impl Upstream {
 /// serves one conversation, so a per-bridge random id is stable for routing and
 /// reveals nothing about the run or the credential.
 fn open_code_session() -> Option<String> {
-    let mut bytes = [0u8; 16];
-    sky::secutil::fill_random(&mut bytes).ok()?;
-    Some(sky::sha256::hex(&bytes))
+    random_conversation_id()
 }
 
 pub struct Bridge {
@@ -153,8 +174,11 @@ impl Bridge {
         let session = (provider == "opencode-go")
             .then(open_code_session)
             .flatten();
+        let prompt_cache_key = supports_openai_prompt_cache_key(&upstream, provider)
+            .then(random_conversation_id)
+            .flatten();
         Self::listen(
-            Upstream::Remote(upstream, secret, session),
+            Upstream::Remote(upstream, secret, session, prompt_cache_key),
             model,
             TURN_TIMEOUT,
         )
@@ -277,7 +301,14 @@ fn serve_connection(
     // Keep the custom-provider wire convention for bridge clients that send
     // an explicit "none". The native worker applies it before logging the route.
     let strip_reasoning = upstream.omit_none_effort();
-    let body = match read_request(&mut socket, bearer, model, strip_reasoning) {
+    let prompt_cache_key = upstream.prompt_cache_key();
+    let body = match read_request(
+        &mut socket,
+        bearer,
+        model,
+        strip_reasoning,
+        prompt_cache_key,
+    ) {
         Ok(body) => body,
         Err(code) => {
             reject(&mut socket, code);
@@ -303,7 +334,7 @@ fn serve_connection(
     // Never turn a truncated response into a successful zero-sized final chunk.
     let deadline = Instant::now() + budget;
     match upstream {
-        Upstream::Remote(url, secret, session) => {
+        Upstream::Remote(url, secret, session, _) => {
             let _ = forward(url, secret, session.as_deref(), body, &mut socket, deadline);
         }
         Upstream::Responses(endpoint) => {
@@ -380,6 +411,7 @@ fn read_request(
     bearer: &str,
     model: &str,
     strip_reasoning: bool,
+    prompt_cache_key: Option<&str>,
 ) -> Result<Vec<u8>, u16> {
     let head = net::read_request_head(socket, MAX_HEADER).map_err(|_| 400u16)?;
     if head.method != "POST" || head.path != "/v1/chat/completions" {
@@ -433,13 +465,22 @@ fn read_request(
     {
         return Err(400);
     }
-    if strip_reasoning
-        && request.get("reasoning_effort").and_then(JsonValue::as_str) == Some("none")
-    {
+    let drop_none_effort = strip_reasoning
+        && request.get("reasoning_effort").and_then(JsonValue::as_str) == Some("none");
+    let inject_cache_key = prompt_cache_key.filter(|_| request.get("prompt_cache_key").is_none());
+    if drop_none_effort || inject_cache_key.is_some() {
         let JsonValue::Object(mut fields) = request else {
             return Err(400);
         };
-        fields.retain(|(key, _)| key != "reasoning_effort");
+        if drop_none_effort {
+            fields.retain(|(key, _)| key != "reasoning_effort");
+        }
+        if let Some(cache_key) = inject_cache_key {
+            fields.push((
+                "prompt_cache_key".to_string(),
+                JsonValue::String(cache_key.to_string()),
+            ));
+        }
         return Ok(json::stringify(&JsonValue::Object(fields)).into_bytes());
     }
     Ok(body)
@@ -1316,5 +1357,67 @@ data: {"message":"sk-live-SECRE\u0054123456789"}
             let mut scanner = SseSecretScanner::new(KEY);
             assert!(scanner.push(&wire).is_err());
         }
+    }
+
+    #[test]
+    fn openai_prompt_cache_key_is_scoped_to_openai_and_loopback_gateways() {
+        let openai = net::parse_url("https://api.openai.com/v1/chat/completions").unwrap();
+        let loopback = net::parse_url("http://127.0.0.1:8080/v1/chat/completions").unwrap();
+        let third_party = net::parse_url("https://api.deepseek.com/v1/chat/completions").unwrap();
+        let opencode = net::parse_url("https://opencode.ai/zen/go/v1/chat/completions").unwrap();
+
+        assert!(supports_openai_prompt_cache_key(&openai, "openai"));
+        assert!(supports_openai_prompt_cache_key(&loopback, "custom"));
+        assert!(!supports_openai_prompt_cache_key(&third_party, "custom"));
+        assert!(!supports_openai_prompt_cache_key(&opencode, "opencode-go"));
+        assert!(!supports_openai_prompt_cache_key(&loopback, "opencode-go"));
+    }
+
+    #[test]
+    fn read_request_injects_prompt_cache_key_when_missing_and_preserves_existing() {
+        use std::io::Write;
+        use std::net::{TcpListener, TcpStream};
+
+        let send_and_read = |payload: &str, cache_key: Option<&str>| -> Vec<u8> {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let mut client = TcpStream::connect(addr).unwrap();
+            let raw = format!(
+                "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer tok\r\nContent-Length: {}\r\n\r\n{}",
+                payload.len(),
+                payload
+            );
+            client.write_all(raw.as_bytes()).unwrap();
+            let (mut peer, _) = listener.accept().unwrap();
+            read_request(&mut peer, "Bearer tok", "gpt-test", true, cache_key).unwrap()
+        };
+
+        let injected = send_and_read(
+            r#"{"model":"gpt-test","stream":true,"reasoning_effort":"none","messages":[]}"#,
+            Some("cache-key-123"),
+        );
+        let parsed = json::parse_control(std::str::from_utf8(&injected).unwrap()).unwrap();
+        assert_eq!(
+            parsed.get("prompt_cache_key").and_then(JsonValue::as_str),
+            Some("cache-key-123")
+        );
+        assert!(parsed.get("reasoning_effort").is_none());
+
+        let preserved = send_and_read(
+            r#"{"model":"gpt-test","stream":true,"prompt_cache_key":"caller-key","messages":[]}"#,
+            Some("cache-key-123"),
+        );
+        let parsed_preserved =
+            json::parse_control(std::str::from_utf8(&preserved).unwrap()).unwrap();
+        assert_eq!(
+            parsed_preserved
+                .get("prompt_cache_key")
+                .and_then(JsonValue::as_str),
+            Some("caller-key")
+        );
+
+        let untouched_in = r#"{"model":"gpt-test","stream":true,"messages":[]}"#;
+        let untouched = send_and_read(untouched_in, None);
+        assert_eq!(untouched, untouched_in.as_bytes());
     }
 }
