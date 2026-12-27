@@ -251,6 +251,25 @@ fn bounded_edit_goal_requests_a_focused_batched_change() {
 }
 
 #[test]
+fn scoped_batch_guidance_applies_only_to_small_scoped_jobs_without_edit_limit() {
+    let mut g1 = "base".to_string();
+    append_scoped_batch_guidance(&mut g1, true, 1, None);
+    assert!(g1.ends_with("code_verify(complete:true) in the same turn."));
+
+    let mut g_unscoped = "base".to_string();
+    append_scoped_batch_guidance(&mut g_unscoped, false, 1, None);
+    assert_eq!(g_unscoped, "base");
+
+    let mut g_limited = "base".to_string();
+    append_scoped_batch_guidance(&mut g_limited, true, 1, Some(1));
+    assert_eq!(g_limited, "base");
+
+    let mut g_wide = "base".to_string();
+    append_scoped_batch_guidance(&mut g_wide, true, 3, None);
+    assert_eq!(g_wide, "base");
+}
+
+#[test]
 fn changed_file_count_tracks_only_differing_writable_snapshots() {
     let temp = util::TempDir::new().unwrap();
     let project = temp.path();

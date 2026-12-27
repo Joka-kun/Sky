@@ -32,6 +32,9 @@ pub(crate) fn parse_max_context_bytes(opts: &Opts) -> Result<u64, String> {
 
 const FOCUSED_EDIT_GUIDANCE: &str = "Work efficiently: locate the faulty code, read only the lines needed for the minimal edit, and batch that edit with code_verify(complete:true) in the same turn. Do not inspect unrelated files. Keep reasoning brief.";
 
+const SCOPED_BATCH_GUIDANCE: &str =
+    "Batch the final edit or write with code_verify(complete:true) in the same turn.";
+
 pub(super) fn append_edit_limits(goal: &mut String, limit: Option<usize>) {
     let Some(limit) = limit else {
         return;
@@ -42,6 +45,18 @@ pub(super) fn append_edit_limits(goal: &mut String, limit: Option<usize>) {
     ));
     goal.push('\n');
     goal.push_str(FOCUSED_EDIT_GUIDANCE);
+}
+
+pub(super) fn append_scoped_batch_guidance(
+    goal: &mut String,
+    scoped: bool,
+    writable_count: usize,
+    limit: Option<usize>,
+) {
+    if scoped && limit.is_none() && (1..=2).contains(&writable_count) {
+        goal.push('\n');
+        goal.push_str(SCOPED_BATCH_GUIDANCE);
+    }
 }
 
 pub(super) fn decode_task_stdin(bytes: &[u8]) -> Result<String, String> {
@@ -333,6 +348,7 @@ impl Plan {
             }
         };
         append_edit_limits(&mut goal, max_changed_files);
+        append_scoped_batch_guidance(&mut goal, scoped, scope.writable.len(), max_changed_files);
         if config.provider_name == "antigravity"
             && check_only
                 .iter()

@@ -150,8 +150,12 @@ impl ConfigFile {
                 "economy",
                 obj(vec![
                     ("selective_inputs", JsonValue::Bool(true)),
-                    ("prefill_sources", JsonValue::Bool(false)),
+                    ("prefill_sources", JsonValue::Bool(true)),
                     ("prefill_references", JsonValue::Bool(false)),
+                    ("lazy_tools", JsonValue::Bool(true)),
+                    ("compact_inputs", JsonValue::Bool(true)),
+                    ("brief", JsonValue::Bool(true)),
+                    ("history_keep_turns", n(6)),
                 ]),
             ),
         ]);

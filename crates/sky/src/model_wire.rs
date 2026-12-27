@@ -411,6 +411,55 @@ pub(crate) fn fold_notices(view: &mut J, notices: &[usize]) {
     }
 }
 
+fn strip_ansi_csi(input: &str) -> Option<String> {
+    if !input.as_bytes().contains(&0x1b) {
+        return None;
+    }
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'[' {
+            i += 2;
+            while i < bytes.len() {
+                let c = bytes[i];
+                i += 1;
+                if (0x40..=0x7e).contains(&c) {
+                    break;
+                }
+            }
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn strip_ansi_command_streams(value: &mut J) {
+    match value {
+        J::Object(entries) => {
+            for (k, v) in entries {
+                if matches!(k.as_str(), "stdout" | "stderr") {
+                    if let J::String(s) = v
+                        && let Some(clean) = strip_ansi_csi(s)
+                    {
+                        *s = clean;
+                    }
+                } else {
+                    strip_ansi_command_streams(v);
+                }
+            }
+        }
+        J::Array(items) => {
+            for item in items {
+                strip_ansi_command_streams(item);
+            }
+        }
+        _ => {}
+    }
+}
+
 pub(crate) fn render_in_place(view: &mut J) {
     let copies = contract_copies(view);
     let mut first_read = HashMap::new();
@@ -532,6 +581,10 @@ pub(crate) fn render_in_place(view: &mut J) {
                     } else {
                         full
                     }
+                } else if name == "code_verify" || name == "code_run" {
+                    let mut obj = J::Object(fields);
+                    strip_ansi_command_streams(&mut obj);
+                    json::stringify(&obj)
                 } else {
                     json::stringify(&J::Object(fields))
                 };
@@ -576,6 +629,23 @@ mod tests {
         render_in_place(&mut wire);
         crate::model_names::rename_messages(&mut wire);
         assert_eq!(json::stringify(&wire), json::stringify(&expected));
+    }
+
+    #[test]
+    fn wire_projection_strips_ansi_csi_from_verify_streams() {
+        let original = messages(
+            "code_verify",
+            json::parse(r#"{"id":"read-1","ok":true,"checks":[{"id":"qa","passed":false,"command":{"stdout":"\u001b[31mFAIL\u001b[0m expected 42","stderr":"\u001b[1;33mwarn\u001b[0m"}}]}"#).unwrap(),
+        );
+        let mut wire = original.clone();
+        render_in_place(&mut wire);
+        let rendered = wire.as_array().unwrap()[2]
+            .get("content")
+            .and_then(J::as_str)
+            .unwrap();
+        assert!(rendered.contains("FAIL expected 42"));
+        assert!(rendered.contains("warn"));
+        assert!(!rendered.contains('\x1b'));
     }
 
     fn messages(name: &str, result: J) -> J {

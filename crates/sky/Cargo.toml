@@ -18,7 +18,7 @@ zip = { version = "4", default-features = false }
 rustix = { version = "1", features = ["process", "fs"] }
 
 [features]
-standalone-client = ["study-source-prefill", "study-identity-home-stability", "study-fused-verify", "study-post-write-receipt", "study-stream-budget", "study-batch-complete", "study-denied-read-recovery", "study-json-recovery", "study-parent-feedback", "study-atomic-edits"]
+standalone-client = ["study-source-prefill", "study-identity-home-stability", "study-fused-verify", "study-post-write-receipt", "study-stream-budget", "study-batch-complete", "study-denied-read-recovery", "study-json-recovery", "study-parent-feedback", "study-atomic-edits", "study-task-dedup"]
 study-public-inputs = []
 study-source-prefill-core = []
 study-input-prefill = ["study-source-prefill-core"]
