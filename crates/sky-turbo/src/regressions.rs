@@ -854,3 +854,49 @@ fn routing_detects_requirements_in_granted_documents() {
     );
     assert!(!no_hint.contains("Cite only") && !no_hint.contains("Check joins"));
 }
+
+#[test]
+fn explicit_output_shape_rejects_bad_writes_and_allows_repair() {
+    let f = Fixture::new();
+    fs::write(
+        f.project.join("spec.md"),
+        r#"Count stops. Return only JSON {"stops":integer,"ok":boolean}."#,
+    )
+    .unwrap();
+    let mut c = f.contract("typed");
+    c.task = "Solve spec.md. Deliver only the requested result.".into();
+    c.read_paths.push("spec.md".into());
+    c.checks = vec!["test -s source.txt".into()];
+    c.enable_cache = false;
+    let write = |data: &str| ModelTurnResponse {
+        tool_calls: vec![ToolCall {
+            id: "save".into(),
+            name: "batch_edit_verify".into(),
+            arguments_json: serde_json::json!({"edits":[{"path":"source.txt","content":data}]})
+                .to_string(),
+        }],
+        ..Default::default()
+    };
+    let run = |c: &Contract, replies| {
+        execute_delegation(
+            c,
+            &ProviderConfig::default(),
+            &f.root.join("runs"),
+            &f.root.join("db"),
+            &ScriptedGateway::new(replies),
+        )
+        .unwrap()
+    };
+    let bad = write(r#"{"log":[],"stops":4,"ok":true}"#);
+    let r = run(&c, vec![bad.clone(), ModelTurnResponse::default()]);
+    assert_eq!(r.state, "FAILED");
+    assert!(r.apply_token.is_none());
+    c.request_id = "repair".into();
+    let r = run(&c, vec![bad, write(r#"{"ok":true,"stops":4}"#)]);
+    assert_eq!(r.state, "SUCCEEDED");
+    assert_eq!(r.usage.turns, 2);
+    assert_eq!(
+        fs::read_to_string(f.project.join("source.txt")).unwrap(),
+        "before"
+    );
+}

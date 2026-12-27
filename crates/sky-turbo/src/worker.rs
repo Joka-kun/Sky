@@ -249,7 +249,11 @@ fn run_verification_for_ws(ws: &Workspace, db_path: &Path) -> SkyResult<(Vec<Che
             "verification modified a snapshot input".into(),
         ));
     }
-    Ok(result)
+    let (mut checks, hits) = result;
+    if let Some(shape) = crate::output_shape::check(ws) {
+        checks.push(shape);
+    }
+    Ok((checks, hits))
 }
 
 fn execute_batch_edit_verify(ws: &Workspace, args: &Value, db_path: &Path) -> ToolExecOutcome {

@@ -6,6 +6,7 @@ mod compress;
 mod context;
 mod contract;
 mod mcp;
+mod output_shape;
 mod provider;
 #[cfg(test)]
 mod regressions;
