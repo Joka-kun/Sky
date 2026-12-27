@@ -38,6 +38,11 @@ pub(super) fn checked_delivery<'a>(
     }
     let mut failure = vec![
         ("ok".into(), JsonValue::Bool(false)),
+        ("status".into(), JsonValue::String("FAILED".into())),
+        (
+            "error_code".into(),
+            JsonValue::String("CANDIDATE_INVALIDATED".into()),
+        ),
         (
             "error".into(),
             JsonValue::String(
@@ -46,7 +51,16 @@ pub(super) fn checked_delivery<'a>(
         ),
     ];
     if let Some(result) = record.get("result") {
-        for key in ["usage", "run_id", "worker_telemetry", "external_agent"] {
+        // Retain the identity of the worker that spent the recorded usage,
+        // but never carry the previous success or its artifact into a failure.
+        for key in [
+            "usage",
+            "run_id",
+            "model",
+            "model_source",
+            "worker_telemetry",
+            "external_agent",
+        ] {
             if let Some(value) = result.get(key) {
                 failure.push((key.into(), value.clone()));
             }

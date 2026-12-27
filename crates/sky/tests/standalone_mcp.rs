@@ -331,7 +331,21 @@ fn submitted_job_with_nested_input_survives_eof_after_ack() {
         submitted.get("state").and_then(JsonValue::as_str),
         Some("RUNNING")
     );
-    // The provider cannot reply until after the client disconnects.
+    // Closing stdin only queues EOF. Wait for the first server to release
+    // its exclusive policy lock before starting another one. Keep the
+    // provider blocked meanwhile to prove the worker really detaches.
+    let started = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert!(status.success(), "submit server exited with {status}");
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "submit server did not exit while the worker awaited the provider"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
     let model = thread::spawn(move || {
         for turn in 0..2 {
             answer_turn(listener.accept().unwrap().0, turn);
@@ -354,7 +368,6 @@ fn submitted_job_with_nested_input_survives_eof_after_ack() {
             _ => panic!("unexpected terminal status: {status:?}"),
         }
     }
-    assert!(child.wait().unwrap().success());
     model.join().unwrap();
 }
 
@@ -625,6 +638,35 @@ fn registered_worker_verifies_a_candidate_and_rejects_changed_pins() {
         reply.get("evidence_directory")
     );
     assert!(failed.get("verified_artifact").is_none() && failed.get("final").is_none());
+    let status = parsed_receipt(fixed_call(entry, "sky_status", r#"{"request_id":"first"}"#));
+    let result = parsed_receipt(fixed_call(entry, "sky_result", r#"{"request_id":"first"}"#));
+    for invalid in [
+        &failed,
+        &status,
+        &result,
+        result.get("final").unwrap().get("result").unwrap(),
+    ] {
+        assert_eq!(
+            invalid.get("status").and_then(JsonValue::as_str),
+            Some("FAILED")
+        );
+        assert_eq!(
+            invalid.get("error_code").and_then(JsonValue::as_str),
+            Some("CANDIDATE_INVALIDATED")
+        );
+        for key in ["model", "model_source"] {
+            assert_eq!(invalid.get(key), Some(reply.get(key).unwrap()));
+        }
+        for key in [
+            "candidate",
+            "checks",
+            "verified_artifact",
+            "candidate_revision",
+        ] {
+            assert!(invalid.get(key).is_none());
+        }
+    }
+    assert_eq!(failed.get("usage"), reply.get("usage"));
 
     assert_eq!(
         fs::read(candidate.join("build/rules.md")).unwrap(),
