@@ -4,7 +4,7 @@
 
 use super::*;
 
-const SELECTIVE_INPUT_GUIDANCE: &str = "\nThe task contract inputs list readable permissions, not a required reading list. Follow the supplied task specification and choose the relevant source files, tests and referenced specifications. Batch only reads whose relevance is already established. A path being listed as readable is not by itself a reason to read it.";
+const SELECTIVE_INPUT_GUIDANCE: &str = "\nThe task contract inputs list readable permissions, not a required reading list. Follow the supplied task specification. Batch only relevant sources, tests and referenced specs.";
 const MAX_INLINE_INPUT_BYTES: usize = 16_384;
 
 // Keep the caller's original message, including its position and whitespace.
@@ -395,7 +395,12 @@ pub(super) fn compile_briefing_messages(
             .iter()
             .any(|p| p.ends_with(".md") || p.ends_with(".txt") || p.ends_with(".json"))
     {
-        system_instructions.push_str(concat!(
+        // As in Turbo, keep the initial hint short. The optional tool's
+        // schema already carries formula syntax, type rules and examples.
+        if economy.brief && economy.lazy_tools {
+            system_instructions.push_str("\nFor JSON array calculations, load code_compute via code_tools. Use the original path (including a final array in .md/.txt), even for partial previews. Use the computed result. Use foldmap for dynamic programming.");
+        } else {
+            system_instructions.push_str(concat!(
             "\nWhen the answer requires calculations over a JSON array, use code_compute on the original granted path before writing. ",
             "It reads the final JSON array in a .md or .txt brief directly, even beyond a truncated preview. ",
             "For flat objects use a SQLite SELECT over data. JSON null is SQL NULL, booleans are 0/1 and rowid is input order. ",
@@ -405,6 +410,7 @@ pub(super) fn compile_briefing_messages(
             "For example foldmap(data,zeros(3),acc[i]+x[i]) sums three columns. range(n) is limited to 2048. ",
             "Use the actual tool result, not a mental estimate."
         ));
+        }
     }
     if draft.write_scope.iter().any(|path| path.ends_with(".gltf")) {
         system_instructions.push_str("\nFor a new glTF transform animation, use code_change action gltf_track on the current scene. ");

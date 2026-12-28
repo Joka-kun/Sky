@@ -513,3 +513,37 @@ fn citation_guidance_is_scoped_to_sourced_json_deliverables() {
     task.requirements[0].text = "Include a value and sources for each field.".into();
     assert_eq!(instructions(&task), 1);
 }
+
+#[test]
+fn compact_compute_hint_keeps_the_contract_and_defers_only_the_manual() {
+    let caller = J::Array(vec![]);
+    let mut policy = crate::model_economy::Policy {
+        lazy_tools: true,
+        ..Default::default()
+    };
+    let full = compile_briefing_messages(&draft(), &caller, false, &policy);
+    policy.brief = true;
+    let short = compile_briefing_messages(&draft(), &caller, false, &policy);
+    let full = full.as_array().unwrap();
+    let short = short.as_array().unwrap();
+    assert_eq!(full[1..], short[1..]);
+    let long = full[0].get("content").unwrap().as_str().unwrap();
+    let hint = short[0].get("content").unwrap().as_str().unwrap();
+    assert!(long.contains("foldmap(data,zeros(3)"));
+    assert!(!hint.contains("foldmap(data,zeros(3)"));
+    for term in [
+        "code_compute via code_tools",
+        "original path",
+        "partial previews",
+        "complete:true",
+        "STALE_READ",
+    ] {
+        assert!(hint.contains(term), "{term}");
+    }
+    assert!(
+        hint.len() + 300 < long.len(),
+        "{} vs {}",
+        hint.len(),
+        long.len()
+    );
+}
