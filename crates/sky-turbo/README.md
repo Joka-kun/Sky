@@ -2,6 +2,16 @@
 
 Sky Turbo is an optional Rust CLI and MCP server for small, testable changes. It can ask a worker to edit several files and run checks in one tool call. The [standard Sky package](../../README.md#install) continues to ship `sky-rs`. Building Turbo leaves your existing installation, settings and telemetry alone.
 
+## Compact E16 scope
+
+This preview targets Sky 5.1.0. The CLI still reports the original 5.0.11 beta package version. Use the Git revision to identify the experiment.
+
+**Submit one delegation at a time and leave auto-apply off.** In E16, cancellation can reach a running job while the server handles another request. It cannot reliably cancel a job that is still in the queue, including a later batch member. A queued job can still call the provider and write to the project if auto-apply was requested. Wait for a terminal receipt before submitting the next job. After a disconnect, query `sky_status` and `sky_result` with the original project and request ID. A stored running state alone does not prove that a worker is still alive.
+
+Full receipts include provider attempts, missing usage and reasoning counters. Missing usage is unknown. An incomplete request can still cost money. The default provider read timeout is 310 seconds. Set `SKY_PROVIDER_READ_TIMEOUT_SECS` to an integer from 1 to 600 to change it.
+
+For a single output file, an explicit declaration such as `Return only JSON {"count":integer,"label":string}.` enables an additional shape check. E16 recognizes flat integer, number, string and boolean fields. Keep checks for the actual values. For long input lines, resume with the reported line and UTF-8 byte offset together.
+
 ## Build and inspect
 
 Use a recent stable Rust toolchain with the 2024 edition, a C compiler and Python 3.11 or newer for the smoke test. From the repository root on macOS, run
@@ -96,7 +106,10 @@ The private base contains candidate copies, checks and SQLite receipts. Protect 
 
 ```sh
 cargo test --locked --manifest-path crates/sky-turbo/Cargo.toml
+# macOS with Seatbelt
 python3 -B crates/sky-turbo/tests/mcp_cli.py "$TURBO"
+python3 -B crates/sky-turbo/tests/cancel_mcp.py "$TURBO"
+python3 -B crates/sky-turbo/tests/progress_mcp.py "$TURBO"
 ```
 
 On Windows with Docker ready, run the same Cargo test command and `python -B crates/sky-turbo/tests/mcp_cli.py $turbo`. Without Docker, use `cargo test --locked --manifest-path crates/sky-turbo/Cargo.toml windows_offline` and `python -B crates/sky-turbo/tests/mcp_cli.py $turbo --windows-offline` to check local paths and refusal before provider access.
