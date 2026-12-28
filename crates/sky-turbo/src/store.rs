@@ -156,18 +156,22 @@ pub fn cancelled(db_path: &Path, c: &crate::types::Contract) -> SkyResult<bool> 
 }
 
 pub fn cancel_run(db_path: &Path, project: &str, request_id: &str, now_ns: u64) -> SkyResult<bool> {
-    let Some(mut rec) = load_receipt(db_path, project, request_id)? else {
-        return Ok(false);
-    };
-    if rec.state != "RUNNING" {
-        return Ok(false);
-    }
-    rec.state = "CANCELLED".into();
-    rec.summary = "cancelled by operator".into();
-    rec.error_code = Some("CANCELLED".into());
-    rec.error_message = Some("cancelled by operator".into());
-    rec.updated_at_ns = now_ns;
-    transition(db_path, &rec, "RUNNING")
+    // Patch the latest persisted receipt in the same statement as the
+    // transition. A concurrent progress update must not lose its counters.
+    with_store(db_path, |conn| {
+        conn.execute(
+            "UPDATE runs SET state='CANCELLED', updated_at_ns=?3,
+                receipt_json=json_set(receipt_json,
+                    '$.state','CANCELLED', '$.updated_at_ns',?3,
+                    '$.error_code','CANCELLED',
+                    '$.summary','cancelled by operator',
+                    '$.error_message','cancelled by operator')
+             WHERE project=?1 AND request_id=?2 AND state='RUNNING'",
+            params![project, request_id, now_ns as i64],
+        )
+        .map(|n| n == 1)
+        .map_err(|e| map_db("cancel_run", e))
+    })
 }
 
 pub fn list_receipts(db_path: &Path, limit: usize) -> SkyResult<Vec<Receipt>> {

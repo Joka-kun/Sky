@@ -632,6 +632,25 @@ fn execute_resolved<G: ModelGateway>(
         }
         Ok(())
     };
+    // Make completed turns visible to status and recovery, even when the
+    // process is lost during the next request. Never publish a partial edit.
+    let checkpoint = |usage: &UsageSummary, pending: bool| -> SkyResult<()> {
+        let mut current = initial.clone();
+        current.usage = usage.clone();
+        if pending {
+            current.usage.attempts += 1;
+            current.usage.incomplete_usage += 1;
+            current.usage.missing_reasoning += 1;
+        }
+        current.usage.estimated_cost_micros = current.usage.estimate_frontier_micros();
+        current.updated_at_ns = now_ns();
+        if !crate::store::transition(db_path, &current, "RUNNING")? {
+            return Err(crate::types::SkyError::Cancelled(
+                contract.request_id.clone(),
+            ));
+        }
+        Ok(())
+    };
     let result = (|| -> SkyResult<Receipt> {
         // A hit skips the model, not verification. Copy only token-bound changes
         // into this request's own candidate and mint a fresh, request-bound token.
@@ -692,7 +711,7 @@ fn execute_resolved<G: ModelGateway>(
                 break;
             }
 
-            ensure_active()?;
+            checkpoint(&usage, true)?;
             usage.attempts += 1;
             let turn_resp = match gateway.complete(
                 provider,
@@ -726,6 +745,8 @@ fn execute_resolved<G: ModelGateway>(
             usage.output_tokens = usage
                 .output_tokens
                 .saturating_add(turn_resp.usage.output_tokens);
+
+            checkpoint(&usage, false)?;
 
             // Account for a truncated turn but never execute its partial tools.
             if matches!(
