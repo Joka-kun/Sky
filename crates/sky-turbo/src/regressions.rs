@@ -6,6 +6,25 @@ use crate::workspace::{apply_verified_receipt, prepare_workspace, read_scoped};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[test]
+fn delegation_output_budget_preserves_explicit_limits() {
+    let mut input =
+        serde_json::json!({"project":"/tmp/project", "request_id":"budget", "task":"Edit"});
+    let implicit: Contract = serde_json::from_value(input.clone()).unwrap();
+    assert_eq!(implicit.max_output_tokens, 24_000);
+    assert_eq!(
+        Contract::default().max_output_tokens,
+        implicit.max_output_tokens
+    );
+    assert_eq!(
+        ProviderConfig::default().max_output_tokens,
+        implicit.max_output_tokens
+    );
+    input["max_output_tokens"] = serde_json::json!(12000);
+    let explicit: Contract = serde_json::from_value(input).unwrap();
+    assert_eq!(explicit.max_output_tokens, 12_000);
+}
+
 struct Fixture {
     root: PathBuf,
     project: PathBuf,

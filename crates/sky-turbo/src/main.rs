@@ -264,7 +264,7 @@ fn run_setup(args: &[String], base_dir: &Path) -> ExitCode {
         "provider": provider,
         "model": model,
         "reasoning_effort": reasoning_effort,
-        "max_output_tokens": 12000
+        "max_output_tokens": check.max_output_tokens
     });
     if !base_url.is_empty() {
         cfg["base_url"] = json!(base_url);

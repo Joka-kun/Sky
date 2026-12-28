@@ -12,7 +12,8 @@ pub const MAX_TOTAL_SNAPSHOT_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_RETURN_ARTIFACT_BYTES: usize = 4096;
 pub const DEFAULT_MAX_CONTEXT_BYTES: usize = 192_000;
 pub const MAX_CONTEXT_BYTES_CEILING: usize = 512_000;
-pub const DEFAULT_MAX_OUTPUT_TOKENS: u64 = 12_000;
+/// Total generated tokens for one delegation, across all turns.
+pub const DEFAULT_MAX_OUTPUT_TOKENS: u64 = 24_000;
 pub const MAX_OUTPUT_TOKENS_CEILING: u64 = 64_000;
 pub const DEFAULT_MAX_TURNS: usize = 16;
 pub const DEFAULT_CHECK_TIMEOUT_MS: u64 = 30_000;

@@ -542,7 +542,7 @@ model options:
   --effort LEVEL               agy alias for --reasoning-effort. Use low,
                                medium, high, xhigh or max where supported
   --model-turn-seconds 30..900 ChatGPT turn budget; requires --chatgpt
-  --max-output-tokens N        output budget per model response (default 12000,
+  --max-output-tokens N        output budget per model response (default 24000,
                                max 64000); reasoning is charged against it
 
 engine options:

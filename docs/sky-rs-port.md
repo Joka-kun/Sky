@@ -316,7 +316,7 @@ Exit status and the final JSON line:
 
 ## Output budget and `OUTPUT_LIMIT`
 
-`max_output_tokens` is the ceiling for a **single model response**, and a reasoning model charges its thinking against that same budget. The default is 12000, which is enough for a small edit and not enough for a task that has to emit a large file.
+`max_output_tokens` is the ceiling for a **single model response**, and a reasoning model charges its thinking against that same budget. New Classic installations in Sky 6.0.0 default to 24,000 tokens per response. Upgrades keep the saved value, including 12,000. Antigravity manages its own limit.
 
 When a provider returns `finish_reason: length` and the worker ran no tools on that turn, Sky can ask it to continue with a shorter tool call. This shares a pool of up to two corrections with invalid tool-call turns and counts toward the turn and context budgets. Read the terminal receipt to learn whether the whole run failed. Inspect the event stream for the truncated response.
 
@@ -345,7 +345,7 @@ Or at installation time:
 
 Accepted range is 1-64000. The value is validated before the installation is written, and the ceiling is enforced in one place (`MAX_OUTPUT_TOKENS_CEILING`) so the config parser and the model catalog cannot disagree.
 
-The default deliberately stays at 12000: raising it changes what a run is allowed to spend, so it is an explicit operator decision rather than a silent change.
+A higher limit lets longer responses finish but can also increase latency and cost. Each correction in Classic has its own response budget. To restore the earlier limit, run `"$SKY" config --max-output-tokens 12000`.
 
 ## Reading binary inputs
 

@@ -150,6 +150,7 @@ def verify_delivery(tool, args, source, server, base):
     path, auth, payload = server.calls[0]
     assert len(server.calls) == 1 and path == "/v1/chat/completions"
     assert auth == "Bearer fixture-only" and payload["model"] == "fixture"
+    assert payload["max_tokens"] == 24000
     assert "before" in json.dumps(payload) and "check-only-canary" not in json.dumps(payload)
     ref = {"project": str(project), "request_id": "second"}
     applied = tool("sky_apply", dict(ref, apply_token=second["apply_token"]))

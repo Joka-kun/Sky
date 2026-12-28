@@ -105,7 +105,7 @@ fn tools_list() -> Value {
                         "enable_sandbox": {"type": "boolean"},
                         "turbo_mode": {"type": "boolean"},
                         "max_turns": {"type": "integer","minimum":1,"maximum":64},
-                        "max_output_tokens": {"type": "integer","minimum":1,"maximum":64000},
+                        "max_output_tokens": {"type": "integer","minimum":1,"maximum":crate::types::MAX_OUTPUT_TOKENS_CEILING,"default":crate::types::DEFAULT_MAX_OUTPUT_TOKENS,"description":"Total output tokens across turns, also capped by provider configuration."},
                         "max_context_bytes": {"type": "integer","minimum":1,"maximum":512000},
                         "check_timeout_ms": {"type": "integer","minimum":1,"maximum":120000},
                         "auto_apply": {"type": "boolean"}

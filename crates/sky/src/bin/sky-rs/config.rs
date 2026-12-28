@@ -388,12 +388,8 @@ pub(super) fn create_config(opts: &Opts) -> Result<ConfigFile, String> {
             opts.one("reasoning-effort").unwrap_or("high").to_string(),
         )
     };
-    // The output ceiling is what a single model response may spend. A reasoning
-    // model charges its thinking against this same budget, so a low default
-    // silently starves tasks that need to emit a large file: the reply is cut at
-    // `finish_reason: length` and the run ends as OUTPUT_LIMIT even though the
-    // model was producing valid work. Keep the historical default but let an
-    // operator raise it, bounded by the same ceiling the config parser enforces.
+    // Apply the default only when creating a configuration. Existing limits
+    // (including an explicit 12000) remain authoritative across upgrades.
     let max_output_tokens = match opts.one("max-output-tokens") {
         Some(text) => {
             let value: u64 = text
@@ -407,7 +403,7 @@ pub(super) fn create_config(opts: &Opts) -> Result<ConfigFile, String> {
             }
             value
         }
-        None => 12000,
+        None => sky::model_client::DEFAULT_MAX_OUTPUT_TOKENS,
     };
     let turn_seconds = match opts.one("model-turn-seconds") {
         Some(_) if !opts.flag("chatgpt") => {
@@ -1246,6 +1242,30 @@ pub fn set_output_tokens(base: &Path, opts: &Opts) -> Result<JsonValue, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_budget_defaults_only_on_new_setup_and_respects_explicit_limits() {
+        let mut opts = Opts::default();
+        opts.values.insert("model".into(), vec!["fixture".into()]);
+        let default = create_config(&opts).unwrap().max_output_tokens;
+        assert_eq!(default, 24_000);
+        assert!(super::super::help_text("setup").contains(&format!("default {default},")));
+        for limit in [
+            1,
+            12_000,
+            32_000,
+            sky::model_client::MAX_OUTPUT_TOKENS_CEILING,
+        ] {
+            opts.values
+                .insert("max-output-tokens".into(), vec![limit.to_string()]);
+            assert_eq!(create_config(&opts).unwrap().max_output_tokens, limit);
+        }
+        for invalid in ["0", "64001", "-1"] {
+            opts.values
+                .insert("max-output-tokens".into(), vec![invalid.into()]);
+            assert!(create_config(&opts).is_err());
+        }
+    }
 
     #[test]
     fn run_disk_report_matches_admission_including_unknown_space() {

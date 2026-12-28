@@ -985,7 +985,12 @@ mod audit_request_tests {
                 .get("max_output_tokens")
                 .is_none()
         );
-        for limit in [1, 12000] {
+        for limit in [
+            1,
+            12000,
+            sky::model_client::DEFAULT_MAX_OUTPUT_TOKENS,
+            sky::model_client::MAX_OUTPUT_TOKENS_CEILING,
+        ] {
             set(&mut req, "max_tokens", super::super::util::n(limit));
             let (out, _) = adapter.request(&req).unwrap();
             assert_eq!(out.get("max_output_tokens").unwrap().as_u64(), Some(limit));

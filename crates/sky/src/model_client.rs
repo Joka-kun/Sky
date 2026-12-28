@@ -76,6 +76,8 @@ use request::calculate_request_body_size;
 use request::{serialize_chat_body_into, serialize_request, validate_request_input};
 pub const MAX_REQUEST_BODY_BYTES: usize = 768_000;
 pub const ERR_INVALID_CONFIG: &str = "INVALID_CONFIG";
+/// Per response, including any reasoning tokens. Saved settings take precedence.
+pub const DEFAULT_MAX_OUTPUT_TOKENS: u64 = 24_000;
 pub const MAX_OUTPUT_TOKENS_CEILING: u64 = 64_000;
 pub const ERR_INVALID_ARGUMENT: &str = "INVALID_ARGUMENT";
 pub const ERR_MISSING_CREDENTIAL: &str = "MISSING_CREDENTIAL";

@@ -8,6 +8,8 @@ This build combines [Compact E16](https://github.com/teo-nex/Sky/pull/122) with 
 
 **Leave auto-apply off while evaluating Turbo.** A queued task can be cancelled before its first provider call. See [MCP admission and cancellation](#mcp-admission-and-cancellation) for active requests, batch members and process restarts. After a disconnect, query `sky_status` and `sky_result` with the original project and request ID.
 
+New Turbo setups allow 24,000 output tokens per task, shared across turns. Each request can spend only the remaining budget. The lower of the provider configuration and the task's `max_output_tokens` applies. Both accept 1 to 64,000. A saved provider limit of 12,000 still applies after upgrade.
+
 Full receipts include provider attempts, missing usage and reasoning counters. Missing usage is unknown. An incomplete request can still cost money. The default provider read timeout is 310 seconds. Set `SKY_PROVIDER_READ_TIMEOUT_SECS` to an integer from 1 to 600 to change it.
 
 For a single output file, an explicit declaration such as `Return only JSON {"count":integer,"label":string}.` enables an additional shape check. See [explicit JSON declarations](#explicit-json-declarations) for supported types. Keep checks for the actual values. For long input lines, resume with the reported line and UTF-8 byte offset together.

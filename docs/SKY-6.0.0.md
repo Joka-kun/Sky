@@ -11,6 +11,12 @@
 - For machine-readable output, add a check such as `sky-file-check json result.json total:integer,items:array,meta:object`. This requires one object with exactly the named fields. A failed check tells the worker which fields and types to supply. Use a separate test for values and nested fields.
 - The [Classic changes](CLASSIC-5.1.0.md) include retry limits, cancellation before delivery, corrected cache accounting and [telemetry recovery](TELEMETRY.md). Go source selection accepts a scoped `token.go`. Windows users can run Docker checks through a selected WSL2 distribution.
 
+## Output budget
+
+New setups allow **24,000 output tokens**, up from 12,000. Classic applies the limit per response, including reasoning. Turbo shares it across all turns of a task and uses the lower of the task and provider limits. Longer responses can take more time and cost more. Existing configurations keep their saved limits.
+
+For an existing Classic installation, use `sky-rs config --max-output-tokens 24000`. The [supported range](sky-rs-port.md#output-budget-and-output_limit) is 1–64,000. Antigravity controls its own limit.
+
 ## JSON check
 
 Use a comma-separated list of unique `name:type` pairs without spaces, up to 512 bytes. Names may contain letters, digits, underscores and hyphens. Types are `integer`, `number`, `string`, `boolean`, `array`, `object` and `null`. An integer has no fraction or exponent. The built-in parser rejects duplicate keys and trailing text. This check needs no Python installation. Classic only enforces the schema you explicitly specify in the check.
@@ -37,5 +43,9 @@ Earlier benchmarks apply to the builds named in those reports. Measure both agen
 - Пример проверки ответа без Python — `sky-file-check json result.json total:integer,items:array,meta:object`. Sky проверит, что в файле ровно один объект, а поля и их типы совпадают. Лишние и повторяющиеся ключи, массив вокруг объекта и текст после ответа вызовут ошибку. Значения и вложенные поля проверяйте отдельным тестом.
 - [Изменения Classic](CLASSIC-5.1.0.md#русский) охватывают повторы запросов, отмену до применения правок, учёт кеша и [восстановление телеметрии](TELEMETRY.ru.md). В список исходников Go можно включать `token.go`. На Windows можно выбрать дистрибутив WSL2 для Docker.
 - В экспериментальный Turbo вошли [Compact E16](https://github.com/teo-nex/Sky/pull/122), отмена заданий до первого обращения к модели и проверка типов полей JSON. За исходный движок спасибо [tohumi](https://github.com/teo-nex/Sky/pull/103).
+
+**Лимит выхода для новых установок вырос с 12 000 до 24 000 токенов.** В Classic это лимит одного ответа вместе с рассуждениями. В Turbo он действует на всю задачу. Turbo выбирает меньшее из двух значений в настройках провайдера и в задании. Длинные ответы могут увеличить время и стоимость работы.
+
+При обновлении сохраняется прежнее значение. Для установленного Classic задайте новый лимит командой `sky-rs config --max-output-tokens 24000`. Допустимый диапазон от 1 до 64 000. Antigravity управляет своим лимитом самостоятельно.
 
 Команды сборки и тестирования приведены [выше](#build-and-test). Версия пакета — `0.1.0-beta.6.0.0`. Для оценки экономии на 6.0.0 нужен [свой парный прогон](BENCHMARKS.md#как-сравнить-свои-прогоны) с учётом основного агента, воркера, повторов, кеша и времени.
