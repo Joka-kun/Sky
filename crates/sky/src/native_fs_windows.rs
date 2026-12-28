@@ -323,7 +323,7 @@ fn publish_staged(file: &File, leaf: &str) -> Result<(), String> {
         length: u32,
         name: [u16; 260],
     }
-    segment(leaf)?;
+    validate_component(leaf)?;
     // A validated component is at most 255 UTF-8 bytes and fits this UTF-16 buffer.
     // With RootDirectory null the native one-component name is relative to the open file.
     let mut rename = Rename {
@@ -375,7 +375,8 @@ fn delete_on_close(file: &File) -> Result<(), String> {
     Ok(())
 }
 
-fn segment(s: &str) -> Result<(), String> {
+/// Validate a single local Windows component before making native paths.
+pub fn validate_component(s: &str) -> Result<(), String> {
     if s.is_empty()
         || s.len() > 255
         || s.ends_with(['.', ' '])
@@ -399,7 +400,7 @@ fn relative(path: &str, mutation: bool) -> Result<Vec<&str>, String> {
 fn relative_segments(path: &str) -> Result<Vec<&str>, String> {
     let parts: Vec<_> = path.split('/').collect();
     for p in &parts {
-        segment(p)?;
+        validate_component(p)?;
     }
     Ok(parts)
 }
@@ -499,7 +500,7 @@ fn nt_open_extra(
     descriptor: Option<&SecurityDescriptor>,
     extra: u32,
 ) -> Result<Option<File>, String> {
-    segment(name)?;
+    validate_component(name)?;
     let mut text: Vec<u16> = name.encode_utf16().collect();
     let mut unicode = UnicodeString {
         length: (text.len() * 2) as u16,
@@ -735,7 +736,7 @@ impl Root {
             inode,
         }))
     }
-    pub(crate) fn ensure_private_directory(&self, path: &str) -> Result<(), String> {
+    pub fn ensure_private_directory(&self, path: &str) -> Result<(), String> {
         crate::contract::validate_private_directory_path(path)?;
         let parts = relative_segments(path)?;
         self.verify_visible_root()?;
@@ -750,8 +751,8 @@ impl Root {
         }
         self.verify_visible_root()
     }
-    pub(crate) fn create_private_child(&self, name: &str) -> Result<Root, String> {
-        segment(name)?;
+    pub fn create_private_child(&self, name: &str) -> Result<Root, String> {
+        validate_component(name)?;
         self.verify_visible_root()?;
         let sd = SecurityDescriptor::private()?;
         let created = nt_open(&self.fd, name, true, 2, false, Some(&sd))?
@@ -871,7 +872,7 @@ impl Root {
                 .file_name()
                 .into_string()
                 .map_err(|_| "non-Unicode directory name")?;
-            segment(&name)?;
+            validate_component(&name)?;
             names.push(name);
             if names.len() > 8192 {
                 return Err("private tree entries exceeded".into());
