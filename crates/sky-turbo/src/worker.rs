@@ -730,7 +730,8 @@ fn execute_resolved<G: ModelGateway>(
                 }
             };
 
-            usage.turns += 1;
+            let failed = turn_resp.finish_reason == "provider_error";
+            usage.turns += u64::from(!failed);
             usage.incomplete_usage += u64::from(!turn_resp.usage.counters_present);
             match turn_resp.usage.reasoning_tokens {
                 Some(n) => usage.reasoning_tokens = usage.reasoning_tokens.saturating_add(n),
@@ -748,6 +749,11 @@ fn execute_resolved<G: ModelGateway>(
 
             checkpoint(&usage, false)?;
 
+            if failed {
+                worker_err_code = Some("PROVIDER_ERROR".into());
+                worker_err_msg = Some("provider reported a terminal failure".into());
+                break;
+            }
             // Account for a truncated turn but never execute its partial tools.
             if matches!(
                 turn_resp.finish_reason.as_str(),

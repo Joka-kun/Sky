@@ -1176,3 +1176,63 @@ fn resume_single_long_line_instead_of_skipping_its_tail() {
             .contains("[binary")
     );
 }
+
+#[test]
+fn failed_responses_keep_supplied_usage_and_never_execute_an_edit() {
+    for (index, (event, status)) in [
+        ("response.failed", "failed"),
+        ("error", "failed"),
+        ("response.completed", "failed"),
+        ("response.completed", "cancelled"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let f = Fixture::new();
+        let body = serde_json::json!({
+            "status":status,
+            "output":[{"type":"function_call","call_id":"f","name":"batch_edit_verify",
+                "arguments":r#"{"edits":[{"path":"source.txt","content":"after"}]}"#}],
+            "usage":{"input_tokens":70,"output_tokens":30,"input_tokens_details":{"cached_tokens":33},
+                     "output_tokens_details":{"reasoning_tokens":11}}
+        });
+        let raw = format!(
+            "data: {}",
+            serde_json::json!({"type":event,"response":body})
+        );
+        let turn = crate::chatgpt::parse_responses_sse(raw.as_bytes()).unwrap();
+        assert!(turn.tool_calls.is_empty());
+        let mut c = f.contract(&format!("fail-{index}"));
+        c.auto_apply = true;
+        let receipt = execute_delegation(
+            &c,
+            &ProviderConfig::default(),
+            &f.root.join("runs"),
+            &f.root.join("db"),
+            &ScriptedGateway::new(vec![turn]),
+        )
+        .unwrap();
+        assert_eq!(receipt.error_code.as_deref(), Some("PROVIDER_ERROR"));
+        let u = receipt.usage;
+        assert_eq!(
+            (u.attempts, u.turns, u.tool_calls, u.incomplete_usage),
+            (1, 0, 0, 0)
+        );
+        assert_eq!(
+            (
+                u.input_tokens,
+                u.cached_input_tokens,
+                u.output_tokens,
+                u.reasoning_tokens
+            ),
+            (70, 33, 30, 11)
+        );
+        assert!(receipt.changed_files.is_empty() && receipt.apply_token.is_none());
+        assert_eq!(
+            fs::read_to_string(f.project.join("source.txt")).unwrap(),
+            "before"
+        );
+    }
+    let raw = br#"data: {"type":"response.failed","response":{"status":"failed"}}"#;
+    assert!(crate::chatgpt::parse_responses_sse(&raw[..]).is_err());
+}

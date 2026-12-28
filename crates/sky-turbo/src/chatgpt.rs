@@ -266,15 +266,31 @@ pub fn parse_responses_sse<R: BufRead>(reader: R) -> SkyResult<ModelTurnResponse
             continue;
         };
         let kind = ev.get("type").and_then(Value::as_str).unwrap_or("");
+        let response = ev.get("response").unwrap_or(&ev);
+        if matches!(kind, "response.failed" | "response.cancelled" | "error")
+            || (matches!(kind, "response.completed" | "response.incomplete")
+                && matches!(
+                    response.get("status").and_then(Value::as_str),
+                    Some("failed" | "cancelled")
+                ))
+        {
+            // A terminal failure may still carry billable counters. Do not
+            // forward its partial output or any diagnostic text as a tool call.
+            if response.get("usage").is_some_and(Value::is_object) {
+                return Ok(ModelTurnResponse {
+                    finish_reason: "provider_error".into(),
+                    usage: crate::provider::parse_openai_usage(response),
+                    ..Default::default()
+                });
+            }
+            return Err(SkyError::Provider("Responses stream failed".into()));
+        }
         if kind == "response.completed" || kind == "response.incomplete" {
             incomplete = kind == "response.incomplete";
             if let Some(r) = ev.get("response") {
                 final_response = Some(r.clone());
             }
             break;
-        }
-        if kind == "response.failed" || kind == "error" {
-            return Err(SkyError::Provider("Responses stream failed".into()));
         }
     }
 
