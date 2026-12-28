@@ -78,6 +78,27 @@ pub fn init_store(db_path: &Path) -> SkyResult<()> {
     with_store(db_path, |_| Ok(()))
 }
 
+/// Admission and early cancellation race on the same unique key. Neither
+/// may replace a receipt which has already reached a terminal state.
+pub fn insert_receipt(db_path: &Path, receipt: &Receipt) -> SkyResult<bool> {
+    let encoded = serde_json::to_string(receipt).map_err(|e| SkyError::Json(e.to_string()))?;
+    with_store(db_path, |conn| {
+        conn.execute(
+            "INSERT INTO runs (project, request_id, state, receipt_json, updated_at_ns)
+             VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(project, request_id) DO NOTHING",
+            params![
+                receipt.project,
+                receipt.request_id,
+                receipt.state,
+                encoded,
+                receipt.updated_at_ns as i64
+            ],
+        )
+        .map(|n| n == 1)
+        .map_err(|e| map_db("insert_receipt", e))
+    })
+}
+
 pub fn save_receipt(db_path: &Path, receipt: &Receipt) -> SkyResult<()> {
     let encoded = serde_json::to_string(receipt).map_err(|e| SkyError::Json(e.to_string()))?;
     with_store(db_path, |conn| {

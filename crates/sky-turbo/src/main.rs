@@ -330,9 +330,11 @@ fn run_serve(provider: &ProviderConfig, runs_root: &Path, db_path: &Path) -> Exi
     use std::sync::mpsc::{TrySendError, sync_channel};
     // Keep mutations serial. Status and cancellation must remain usable while
     // a provider call is outstanding, even if another delegation is queued.
-    let dispatch = |root: &serde_json::Value| {
+    let mut pending = mcp::Pending::default();
+    let dispatch = |root: &serde_json::Value, queued| {
         write_reply(mcp::handle_request(
             root,
+            queued,
             provider,
             runs_root,
             db_path,
@@ -342,8 +344,8 @@ fn run_serve(provider: &ProviderConfig, runs_root: &Path, db_path: &Path) -> Exi
     let result = std::thread::scope(|scope| -> io::Result<()> {
         let (tx, rx) = sync_channel(8);
         let work = scope.spawn(move || -> io::Result<()> {
-            for root in rx {
-                dispatch(&root)?;
+            for (root, _tickets) in rx {
+                dispatch(&root, false)?;
             }
             Ok(())
         });
@@ -364,15 +366,16 @@ fn run_serve(provider: &ProviderConfig, runs_root: &Path, db_path: &Path) -> Exi
                     Some("sky_delegate" | "sky_run" | "sky_delegate_batch" | "sky_apply")
                 )
             {
-                match tx.try_send(root) {
+                let tickets = pending.track(&root);
+                match tx.try_send((root, tickets)) {
                     Ok(()) => (),
-                    Err(TrySendError::Full(req)) => write_reply(mcp::busy_reply(&req))?,
+                    Err(TrySendError::Full((req, _))) => write_reply(mcp::busy_reply(&req))?,
                     Err(TrySendError::Disconnected(_)) => {
                         return Err(io::Error::other("Sky worker stopped"));
                     }
                 }
             } else {
-                dispatch(&root)?;
+                dispatch(&root, pending.contains(&root))?;
             }
         }
         drop(tx);

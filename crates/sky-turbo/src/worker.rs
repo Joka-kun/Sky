@@ -7,7 +7,7 @@ use crate::compress::{
 };
 use crate::contract::{validate_contract, validate_request};
 use crate::provider::{ChatMessage, ModelGateway, ToolCall};
-use crate::store::{lookup_task_cache, save_receipt, store_task_cache};
+use crate::store::{insert_receipt, lookup_task_cache, store_task_cache};
 use crate::types::{
     CheckResult, Contract, DEFAULT_COMPUTE_TIMEOUT_MS, ProviderConfig, Receipt, SkyResult,
     UsageSummary,
@@ -598,6 +598,15 @@ fn execute_resolved<G: ModelGateway>(
     gateway: &G,
 ) -> SkyResult<Receipt> {
     let started_ns = now_ns();
+    // Avoid materialising input files for an already cancelled queue entry.
+    // The insert below covers cancellation during workspace preparation.
+    if let Some(record) =
+        crate::store::load_receipt(db_path, &contract.project, &contract.request_id)?
+        && record.state == "CANCELLED"
+        && record.candidate_dir.is_empty()
+    {
+        return Ok(record);
+    }
     let ws = prepare_workspace(contract, runs_root)?;
     let candidate_dir = &ws.candidate_dir;
     let tkey = task_cache_key(&ws, provider)?;
@@ -620,7 +629,18 @@ fn execute_resolved<G: ModelGateway>(
         created_at_ns: started_ns,
         updated_at_ns: started_ns,
     };
-    save_receipt(db_path, &initial)?;
+    if !insert_receipt(db_path, &initial)? {
+        // A queued request may have been cancelled before registration.
+        if let Some(record) =
+            crate::store::load_receipt(db_path, &contract.project, &contract.request_id)?
+            && record.state == "CANCELLED"
+        {
+            return Ok(record);
+        }
+        return Err(crate::types::SkyError::InvalidContract(
+            "request id already used".into(),
+        ));
+    }
 
     let mut usage = UsageSummary::default();
     let mut expected = "RUNNING";

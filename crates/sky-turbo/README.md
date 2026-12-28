@@ -139,3 +139,22 @@ opt-in and does not change the worker executable, grants or checks.
 
 Run `python3 -B crates/sky-turbo/tests/test_assignment_preview.py` from the
 repository root to verify the adapter locally.
+
+## MCP admission and cancellation
+
+Match replies by JSON-RPC ID. The stdio server queues up to eight pending
+operations and returns -32000 when the queue is full. On this connection,
+`sky_status` can report `QUEUED` for an accepted delegation before a worker
+starts. `sky_cancel` can then reserve a terminal receipt with zero provider
+attempts. Use the same project and request ID for status and cancellation,
+including an individual task in a batch. A pending queue is process-local.
+An acknowledged cancellation is durable. An accepted but unstarted task
+without a receipt is lost on process exit.
+
+For an active request, cancellation does not interrupt an HTTP read.
+Usage can arrive after cancellation. Check `sky_result` again after the worker
+returns. `APPLYING` and terminal states cannot be cancelled. A stale
+`RUNNING` receipt after a process crash records usage, not a resumable job.
+Check the original client before retrying and use a new request ID for a
+confirmed new attempt. Test with `python3 -B tests/queued_mcp.py "$TURBO"`
+from this crate on macOS with the release binary.

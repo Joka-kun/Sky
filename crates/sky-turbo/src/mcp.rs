@@ -191,7 +191,7 @@ pub fn handle_mcp_line<G: ModelGateway + Sync>(
     gateway: &G,
 ) -> Option<String> {
     match parse_request(line) {
-        Ok(root) => handle_request(&root, provider, runs_root, db_path, gateway),
+        Ok(root) => handle_request(&root, false, provider, runs_root, db_path, gateway),
         Err(reply) => reply,
     }
 }
@@ -217,8 +217,91 @@ pub fn busy_reply(root: &Value) -> Option<String> {
     ))
 }
 
+type Keys = Vec<(String, String)>;
+
+/// The reader holds only weak references. A rejected or completed request
+/// automatically leaves the registry when the work item is dropped.
+#[derive(Default)]
+pub struct Pending(Vec<std::sync::Weak<Keys>>);
+
+impl Pending {
+    pub fn track(&mut self, root: &Value) -> std::sync::Arc<Keys> {
+        self.0.retain(|entry| entry.strong_count() > 0);
+        let mut keys = Keys::new();
+        let args = &root["params"]["arguments"];
+        let mut append = |a: &Value| {
+            if let (Some(p), Some(id)) = (a["project"].as_str(), a["request_id"].as_str())
+                && Path::new(p).is_absolute()
+                && crate::contract::validate_request_id(id).is_ok()
+                && a["task"].is_string()
+            {
+                keys.push((p.to_owned(), id.to_owned()));
+            }
+        };
+        if root.get("id").is_some() {
+            match root["params"]["name"].as_str() {
+                Some("sky_run" | "sky_delegate") => append(args),
+                Some("sky_delegate_batch") => {
+                    if let Some(items) = args["tasks"].as_array()
+                        && items.len() <= 8
+                    {
+                        for item in items {
+                            append(item);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let ticket = std::sync::Arc::new(keys);
+        self.0.push(std::sync::Arc::downgrade(&ticket));
+        ticket
+    }
+
+    pub fn contains(&self, root: &Value) -> bool {
+        let args = &root["params"]["arguments"];
+        self.0
+            .iter()
+            .filter_map(std::sync::Weak::upgrade)
+            .any(|keys| {
+                keys.iter().any(|(p, id)| {
+                    args["project"] == p.as_str() && args["request_id"] == id.as_str()
+                })
+            })
+    }
+}
+
+fn cancel_pending(
+    db_path: &Path,
+    project: &str,
+    request_id: &str,
+    pending: bool,
+) -> crate::types::SkyResult<bool> {
+    let now = now_ns();
+    if pending
+        && crate::store::insert_receipt(
+            db_path,
+            &Receipt {
+                project: project.to_owned(),
+                request_id: request_id.to_owned(),
+                state: "CANCELLED".into(),
+                summary: "cancelled before start".into(),
+                error_code: Some("CANCELLED".into()),
+                error_message: Some("cancelled before start".into()),
+                created_at_ns: now,
+                updated_at_ns: now,
+                ..Receipt::default()
+            },
+        )?
+    {
+        return Ok(true);
+    }
+    cancel_run(db_path, project, request_id, now)
+}
+
 pub fn handle_request<G: ModelGateway + Sync>(
     root: &Value,
+    pending: bool,
     provider: &ProviderConfig,
     runs_root: &Path,
     db_path: &Path,
@@ -358,6 +441,11 @@ pub fn handle_request<G: ModelGateway + Sync>(
                             .to_string(),
                             false,
                         ),
+                        Ok(None) if pending => mcp_tool_text(
+                            json!({"request_id":req_id,"state":"QUEUED","turns":0,
+                                   "input_tokens":0,"output_tokens":0,"cache_hit":false}).to_string(),
+                            false,
+                        ),
                         Ok(None) => mcp_tool_text(
                             json!({"error": "NOT_FOUND", "message": format!("no receipt for {req_id}")}).to_string(),
                             true,
@@ -372,7 +460,7 @@ pub fn handle_request<G: ModelGateway + Sync>(
                 "sky_cancel" => {
                     let project = args.get("project").and_then(Value::as_str).unwrap_or("");
                     let req_id = args.get("request_id").and_then(Value::as_str).unwrap_or("");
-                    let reply = match cancel_run(db_path, project, req_id, now_ns()) {
+                    let reply = match cancel_pending(db_path, project, req_id, pending) {
                         Ok(cancelled) => mcp_tool_text(
                             json!({"request_id": req_id, "cancelled": cancelled}).to_string(),
                             false,
