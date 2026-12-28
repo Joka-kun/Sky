@@ -553,17 +553,20 @@ fn scope(base: &Path, args: &JsonValue) -> Result<Opts, String> {
         opts.values.insert("return-file".into(), vec![name.into()]);
     }
     for (field, flag, max) in [
-        ("checks", "check", 16),
+        ("checks", "check", sky::admission::MAX_CHECKS),
         ("read", "read", 2048),
-        ("write", "write", 64),
-        ("create", "create", 64),
+        ("write", "write", sky::admission::MAX_WRITABLE),
+        ("create", "create", sky::admission::MAX_WRITABLE),
         ("check_inputs", "check-input", 2048),
     ] {
         if let Some(value) = args.get(field) {
-            let rows = value
-                .as_array()
-                .filter(|a| a.len() <= max)
-                .ok_or("Invalid scope list")?;
+            let rows = value.as_array().ok_or("Invalid scope list")?;
+            if rows.len() > max {
+                return Err(format!(
+                    "Invalid scope list for {field}: maximum {max}, received {}.",
+                    rows.len()
+                ));
+            }
             let mut names = Vec::new();
             for row in rows {
                 let name = row.as_str().ok_or("Invalid scope value")?;

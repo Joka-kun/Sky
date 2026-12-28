@@ -274,12 +274,7 @@ impl Plan {
         if checks.is_empty() {
             return Err("--check is required".into());
         }
-        if checks.len() > selection::MAX_CHECKS {
-            return Err(format!(
-                "Declare 1-{} acceptance checks",
-                selection::MAX_CHECKS
-            ));
-        }
+        sky::admission::validate_check_count(checks.len())?;
         let build_files = opts.all("include-build-file");
         let pinned = parse_pinned(
             opts.one("pinned-check-inputs").unwrap_or("{}"),
@@ -298,9 +293,10 @@ impl Plan {
             .collect();
         reads.extend(private);
         let input_names = scoped_names(opts, &reads, &writes, task_file, &pinned, scoped)?;
-        let mut selection = selection::select_with(
+        let mut selection = selection::select_for_task(
             &project,
             input_names.as_deref(),
+            &writes,
             opts.flag("exclude-media"),
             &build_files,
         )?;
@@ -309,7 +305,11 @@ impl Plan {
 
         let commands: Vec<Vec<String>> = checks
             .iter()
-            .map(|check| parse_acceptance_check(check))
+            .enumerate()
+            .map(|(index, check)| {
+                parse_acceptance_check(check)
+                    .map_err(|error| sky::admission::check_error(index, error))
+            })
             .collect::<Result<_, _>>()?;
         if engine == Engine::Host {
             // Windows can check a candidate without running any user command.

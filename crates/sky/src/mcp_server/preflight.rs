@@ -5,9 +5,9 @@
 //! Validate the current project before reserving any persistent job budget.
 use super::Policy;
 use crate::admission::{
-    self, MAX_WRITABLE as MAX_WRITABLE_PATHS, MIN_RUN_DISK_BYTES, available_space,
-    excluded_component as excluded_project_component, is_media_file as media_file,
-    parse_command as parse_check_command, validate_input as validate_project_path,
+    self, MIN_RUN_DISK_BYTES, available_space, excluded_component as excluded_project_component,
+    is_media_file as media_file, parse_command as parse_check_command,
+    validate_input as validate_project_path, validate_scope_path,
 };
 use crate::json::JsonValue;
 use std::{
@@ -195,18 +195,12 @@ fn select_policy_files(policy: &Policy) -> Result<(BTreeMap<String, String>, boo
     Ok((files, scoped_names.is_some()))
 }
 
-fn validate_scope_path(path: &str, option: &str) -> Result<(), String> {
-    validate_project_path(path, false)
-        .map_err(|error| format!("Invalid {option} path {path:?}: {error}"))
-}
-
 fn parse_checks(checks: &[String]) -> Result<Vec<Vec<String>>, String> {
     checks
         .iter()
         .enumerate()
         .map(|(index, check)| {
-            parse_check_command(check)
-                .map_err(|error| format!("Invalid acceptance check {}: {error}", index + 1))
+            parse_check_command(check).map_err(|error| admission::check_error(index, error))
         })
         .collect()
 }
@@ -221,9 +215,7 @@ fn validate_job_scope(
     for path in &policy.write {
         validate_scope_path(path, "--write")?;
         if !files.contains_key(path) {
-            return Err(format!(
-                "--write path {path:?} must already exist and be selected as an input; add it to the selected inputs or choose an existing selected file."
-            ));
+            return Err(admission::missing_write_path(path));
         }
         writes.insert(path.clone());
     }
@@ -265,13 +257,7 @@ fn validate_job_scope(
         occupied.insert(fold);
         creates.insert(path.clone());
     }
-    if writes.is_empty() && creates.is_empty() || writes.len() + creates.len() > MAX_WRITABLE_PATHS
-    {
-        return Err(format!(
-            "Declare 1-{MAX_WRITABLE_PATHS} distinct writable paths across --write and --create; received {}.",
-            writes.len() + creates.len()
-        ));
-    }
+    admission::validate_writable_count(writes.len() + creates.len())?;
     if writes.iter().any(|w| creates.contains(w)) {
         return Err("A path cannot be both --write and --create".into());
     }

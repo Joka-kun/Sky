@@ -1068,6 +1068,83 @@ fn session_source_set_reserves_exact_paths_and_never_rescans_on_replay() {
 }
 
 #[test]
+fn session_reports_invalid_inputs_before_starting_a_worker() {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = Project(
+        std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("sky-diagnostics-{nonce}-{}", std::process::id())),
+    );
+    let project = root.0.join("project");
+    let base = root.0.join("install");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join("input.md"), "original").unwrap();
+    install(&base);
+    cli(&base, "setup", &["--model", "fixture", "--engine", "host"]);
+    // Session registration requires an isolated engine. Invalid inputs must
+    // be rejected before either the engine or a provider would be needed.
+    fs::write(base.join("runtime/engine.json"), r#"{"engine":"docker"}"#).unwrap();
+    let project_json = json::stringify(&JsonValue::String(project.to_str().unwrap().into()));
+    let mut client = SessionClient::open(&base);
+    let too_many = format!("[{}]", [r#""cargo test""#; 17].join(","));
+    for (index, (scope, checks, expected)) in [
+        (
+            r#""write":["input.md"]"#,
+            r#"["cargo test","python3 'oops"]"#,
+            "Invalid acceptance check 2:",
+        ),
+        (
+            r#""write":["../outside.md"]"#,
+            r#"["cargo test"]"#,
+            r#"Invalid --write path "../outside.md""#,
+        ),
+        (
+            r#""create":["../outside.md"]"#,
+            r#"["cargo test"]"#,
+            r#"Invalid --create path "../outside.md""#,
+        ),
+        (
+            r#""write":["absent.md"]"#,
+            r#"["cargo test"]"#,
+            r#"--write path "absent.md""#,
+        ),
+        (r#""write":["input.md"]"#, "[]", "received 0"),
+        (r#""write":["input.md"]"#, too_many.as_str(), "received 17"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let call = format!(
+            r#"{{"name":"sky_delegate","arguments":{{"project":{project_json},"request_id":"invalid-{index}","task":"Edit document","read":["input.md"],{scope},"checks":{checks}}}}}"#
+        );
+        let reply = client.rpc(index as u64 + 2, "tools/call", &call);
+        assert_eq!(
+            reply.get("isError").and_then(JsonValue::as_bool),
+            Some(true)
+        );
+        let message = reply.get("content").unwrap().as_array().unwrap()[0]
+            .get("text")
+            .unwrap()
+            .as_str()
+            .unwrap();
+        assert!(message.contains(expected), "{message}");
+    }
+    client.close();
+    assert_eq!(
+        fs::read_to_string(project.join("input.md")).unwrap(),
+        "original"
+    );
+    // The request catalog may keep locks. No worker run should exist.
+    for entry in fs::read_dir(base.join("runs")).unwrap() {
+        assert_eq!(entry.unwrap().file_name(), "session-requests");
+    }
+}
+
+#[test]
 fn session_grants_control_new_and_reserved_requests_over_stdio() {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)

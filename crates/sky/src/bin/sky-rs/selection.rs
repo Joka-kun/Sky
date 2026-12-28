@@ -12,8 +12,8 @@ use std::path::Path;
 
 use sky::native_fs::{FileSnapshot, Root};
 
-pub use sky::admission::{MAX_CHECKS, MAX_TASK_CHARS, parse_command, validate_input};
-use sky::admission::{MAX_WRITABLE, excluded_component, is_media_file};
+use sky::admission::{self, excluded_component, is_media_file};
+pub use sky::admission::{MAX_TASK_CHARS, parse_command, validate_input};
 pub use sky::candidate_delivery::{MAX_FILE, MAX_FILES, MAX_TOTAL};
 
 /// Launcher-local Unicode casefold completion for the security projection.
@@ -369,6 +369,16 @@ pub fn select_with(
     media: bool,
     build: &[String],
 ) -> Result<Selection, String> {
+    select_for_task(project, input_names, &[], media, build)
+}
+
+pub fn select_for_task(
+    project: &Path,
+    input_names: Option<&[String]>,
+    writes: &[String],
+    media: bool,
+    build: &[String],
+) -> Result<Selection, String> {
     if media && input_names.is_some() {
         return Err("--exclude-media conflicts with --scoped".into());
     }
@@ -394,12 +404,24 @@ pub fn select_with(
         Some(names_in) => {
             let mut seen = BTreeSet::new();
             for name in names_in {
-                validate_input(name, build.contains(name))?;
+                // Scoped writes are selected as inputs before validate_scope runs.
+                validate_input(name, build.contains(name)).map_err(|error| {
+                    if writes.contains(name) {
+                        format!("Invalid --write path {name:?}: {error}")
+                    } else {
+                        error
+                    }
+                })?;
                 if !seen.insert(name.clone()) {
                     continue;
                 }
-                let meta = fs::symlink_metadata(project.join(name))
-                    .map_err(|_| format!("Scoped input file is missing: {name}"))?;
+                let meta = fs::symlink_metadata(project.join(name)).map_err(|_| {
+                    if writes.contains(name) {
+                        admission::missing_write_path(name)
+                    } else {
+                        format!("Scoped input file is missing: {name}")
+                    }
+                })?;
                 if meta.file_type().is_symlink() {
                     return Err(format!("Scoped input is a symlink: {name}"));
                 }
@@ -478,11 +500,9 @@ pub fn validate_scope(
 ) -> Result<Scope, String> {
     let mut writes = BTreeSet::new();
     for path in writes_in {
-        validate_relative(path)?;
+        admission::validate_scope_path(path, "--write")?;
         if !selection.files.contains_key(path) {
-            return Err(format!(
-                "Writable paths must already exist and be selected: {path}"
-            ));
+            return Err(admission::missing_write_path(path));
         }
         writes.insert(path.clone());
     }
@@ -505,7 +525,7 @@ pub fn validate_scope(
         if !creates.insert(path.clone()) {
             continue;
         }
-        validate_relative(path)?;
+        admission::validate_scope_path(path, "--create")?;
         let fold = launcher_security_name_fold(path);
         if occupied.contains(&fold) {
             return Err(format!("Create paths must be absent: {path}"));
@@ -531,14 +551,7 @@ pub fn validate_scope(
         }
         occupied.insert(fold);
     }
-    if writes.is_empty() && creates.is_empty() {
-        return Err("Declare 1-64 distinct writable paths across --write and --create".into());
-    }
-    if writes.len() + creates.len() > MAX_WRITABLE {
-        return Err(format!(
-            "Declare 1-{MAX_WRITABLE} distinct writable paths across --write and --create"
-        ));
-    }
+    admission::validate_writable_count(writes.len() + creates.len())?;
     if writes.iter().any(|w| creates.contains(w)) {
         return Err("A path cannot be both --write and --create".into());
     }
