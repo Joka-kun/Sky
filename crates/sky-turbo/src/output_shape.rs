@@ -185,3 +185,16 @@ fn explicit_container_fields_still_require_one_unwrapped_object() {
     assert!(Shape::parse(r#"Return only JSON {"labels":set}."#).is_none());
     assert!(Shape::parse(r#"Return only JSON {"key":null}."#).is_none());
 }
+
+#[test]
+fn declaration_boundaries_and_escaped_duplicate_fields() {
+    let cases: Vec<Value> = serde_json::from_str(include_str!("../tests/shape_cases.json")).unwrap();
+    for case in cases {
+        let actual = match Shape::parse(case["task"].as_str().unwrap()) {
+            None => "skip",
+            Some(shape) if shape.accepts(case["raw"].as_str().unwrap()) => "accept",
+            Some(_) => "reject",
+        };
+        assert_eq!(case["expected"], actual, "{case}");
+    }
+}
