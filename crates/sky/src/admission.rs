@@ -94,7 +94,10 @@ impl TaskSpec<'_> {
             ));
         }
         if commands.is_empty() || commands.len() > MAX_CHECKS {
-            return Err("Declare 1-16 acceptance checks".into());
+            return Err(format!(
+                "Declare 1-{MAX_CHECKS} acceptance checks; received {}.",
+                commands.len()
+            ));
         }
         if !(1..=120).contains(&timeout) {
             return Err("--check-timeout must be between 1 and 120 seconds".into());
@@ -204,6 +207,26 @@ mod tests {
             assert_eq!(check.argv, run.argv);
             assert_eq!((check.timeout, run.timeout), (42, 42));
         }
+    }
+
+    #[test]
+    fn invalid_check_count_reports_received_count_and_allowed_range() {
+        let empty: Vec<Vec<String>> = Vec::new();
+        let error = TaskSpec {
+            files: &[],
+            writable: &[],
+            commands: &empty,
+            timeout: 10,
+            requirement: "Check",
+            requirement_source: "user",
+            goal: "Check",
+            context_bytes: 1024,
+        }
+        .build()
+        .err()
+        .expect("invalid check count should be rejected");
+        assert!(error.contains("1-16"));
+        assert!(error.contains("received 0"));
     }
 
     #[test]
