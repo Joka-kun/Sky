@@ -2,15 +2,15 @@
 
 Sky Turbo is an optional Rust CLI and MCP server for small, testable changes. It can ask a worker to edit several files and run checks in one tool call. The [standard Sky package](../../README.md#install) continues to ship `sky-rs`. Building Turbo leaves your existing installation, settings and telemetry alone.
 
-## Compact E16 scope
+## Sky 6.0.0 preview
 
-This preview targets Sky 5.1.0. The CLI still reports the original 5.0.11 beta package version. Use the Git revision to identify the experiment.
+This build combines [Compact E16](https://github.com/teo-nex/Sky/pull/122) with queued cancellation and support for typed container fields. Both binaries report package version `0.1.0-beta.6.0.0`. Use the source revision to identify the build.
 
-**Submit one delegation at a time and leave auto-apply off.** In E16, cancellation can reach a running job while the server handles another request. It cannot reliably cancel a job that is still in the queue, including a later batch member. A queued job can still call the provider and write to the project if auto-apply was requested. Wait for a terminal receipt before submitting the next job. After a disconnect, query `sky_status` and `sky_result` with the original project and request ID. A stored running state alone does not prove that a worker is still alive.
+**Leave auto-apply off while evaluating Turbo.** A queued task can be cancelled before its first provider call. See [MCP admission and cancellation](#mcp-admission-and-cancellation) for active requests, batch members and process restarts. After a disconnect, query `sky_status` and `sky_result` with the original project and request ID.
 
 Full receipts include provider attempts, missing usage and reasoning counters. Missing usage is unknown. An incomplete request can still cost money. The default provider read timeout is 310 seconds. Set `SKY_PROVIDER_READ_TIMEOUT_SECS` to an integer from 1 to 600 to change it.
 
-For a single output file, an explicit declaration such as `Return only JSON {"count":integer,"label":string}.` enables an additional shape check. E16 recognizes flat integer, number, string and boolean fields. Keep checks for the actual values. For long input lines, resume with the reported line and UTF-8 byte offset together.
+For a single output file, an explicit declaration such as `Return only JSON {"count":integer,"label":string}.` enables an additional shape check. See [explicit JSON declarations](#explicit-json-declarations) for supported types. Keep checks for the actual values. For long input lines, resume with the reported line and UTF-8 byte offset together.
 
 ## Build and inspect
 
@@ -109,6 +109,7 @@ cargo test --locked --manifest-path crates/sky-turbo/Cargo.toml
 # macOS with Seatbelt
 python3 -B crates/sky-turbo/tests/mcp_cli.py "$TURBO"
 python3 -B crates/sky-turbo/tests/cancel_mcp.py "$TURBO"
+python3 -B crates/sky-turbo/tests/queued_mcp.py "$TURBO"
 python3 -B crates/sky-turbo/tests/progress_mcp.py "$TURBO"
 ```
 

@@ -188,7 +188,8 @@ fn explicit_container_fields_still_require_one_unwrapped_object() {
 
 #[test]
 fn declaration_boundaries_and_escaped_duplicate_fields() {
-    let cases: Vec<Value> = serde_json::from_str(include_str!("../tests/shape_cases.json")).unwrap();
+    let cases: Vec<Value> =
+        serde_json::from_str(include_str!("../tests/shape_cases.json")).unwrap();
     for case in cases {
         let actual = match Shape::parse(case["task"].as_str().unwrap()) {
             None => "skip",

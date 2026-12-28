@@ -1,4 +1,4 @@
-# Телеметрия в Sky 5.1.0 Classic
+# Телеметрия в Sky 6.0.0 Classic
 
 [English](TELEMETRY.md) · [Установка](QUICKSTART.ru.md) · [Код настройки](../crates/sky/src/bin/sky-rs/telemetry.rs)
 
