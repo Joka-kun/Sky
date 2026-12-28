@@ -37,11 +37,19 @@ impl Shape {
                 || !key
                     .chars()
                     .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))
-                || !matches!(ty, "integer" | "number" | "boolean" | "string")
+                || !matches!(
+                    ty,
+                    "integer" | "number" | "boolean" | "string" | "array" | "object" | "null"
+                )
                 || fields.insert(key, ty.into()).is_some()
             {
                 return None;
             }
+        }
+        // An object containing only null literals is a valid sample, and
+        // does not unambiguously declare an output type.
+        if fields.values().all(|ty: &String| ty == "null") {
+            return None;
         }
         Some(Self(fields))
     }
@@ -69,6 +77,9 @@ impl<'de> Visitor<'de> for &Shape {
                 "number" => v.is_number(),
                 "boolean" => v.is_boolean(),
                 "string" => v.is_string(),
+                "array" => v.is_array(),
+                "object" => v.is_object(),
+                "null" => v.is_null(),
                 _ => false,
             };
             if !valid {
@@ -157,4 +168,20 @@ fn exact_shape_is_strict_without_guessing_from_examples() {
     ] {
         assert!(Shape::parse(text).is_none());
     }
+}
+
+#[test]
+fn explicit_container_fields_still_require_one_unwrapped_object() {
+    let contract = r#"Return only JSON {"name":string,"values":array,"meta":object,"next":null}."#;
+    let s = Shape::parse(contract).expect("an explicit field list");
+    let valid = r#"{"name":"west","values":[7,9],"meta":{"unit":"s"},"next":null}"#;
+    assert!(s.accepts(valid));
+    assert!(!s.accepts(&format!("[{valid}]")));
+    assert!(!s.accepts(&valid.replace("[7,9]", "7")));
+    assert!(!s.accepts(&valid.replace(r#"{"unit":"s"}"#, "[]")));
+    assert!(!s.accepts(&valid.replace("null", r#""null""#)));
+    // A JSON example or an unknown type does not define a contract.
+    assert!(Shape::parse(r#"Return only JSON {"tags":[]}."#).is_none());
+    assert!(Shape::parse(r#"Return only JSON {"labels":set}."#).is_none());
+    assert!(Shape::parse(r#"Return only JSON {"key":null}."#).is_none());
 }

@@ -158,3 +158,12 @@ returns. `APPLYING` and terminal states cannot be cancelled. A stale
 Check the original client before retrying and use a new request ID for a
 confirmed new attempt. Test with `python3 -B tests/queued_mcp.py "$TURBO"`
 from this crate on macOS with the release binary.
+
+## Explicit JSON declarations
+
+For one output file, a turbo task may declare its exact top-level fields, e.g.
+`Return only JSON {"name":string,"values":array,"info":object}.`
+Recognized types are integer, number, boolean, string, array, object and null.
+An all-null literal is treated as an example. Fields inside containers are not
+validated. This check is additive and never substitutes for project tests.
+It can reject wrappers and return a format diagnostic without rewriting data.
