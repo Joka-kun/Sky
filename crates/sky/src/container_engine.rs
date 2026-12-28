@@ -334,6 +334,25 @@ pub fn provision(
     image: &str,
     pull: bool,
 ) -> Result<crate::json::JsonValue, String> {
+    provision_until(
+        kind,
+        binary,
+        endpoint,
+        image,
+        pull,
+        Instant::now() + Duration::from_secs(600),
+    )
+}
+
+/// Use the caller's deadline for local checks that must not wait for a pull.
+pub fn provision_until(
+    kind: &str,
+    binary: &Path,
+    endpoint: &str,
+    image: &str,
+    pull: bool,
+    end: Instant,
+) -> Result<crate::json::JsonValue, String> {
     if !valid_image(image) {
         return Err("Use an immutable image ID or repository@sha256:digest".into());
     }
@@ -353,7 +372,6 @@ pub fn provision(
     ]);
     let engine = Engine::load(&doc)?;
     let cancel = AtomicBool::new(false);
-    let end = Instant::now() + Duration::from_secs(600);
     if pull {
         if !image.contains('@') {
             return Err("Pull requires an immutable repository digest".into());
