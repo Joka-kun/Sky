@@ -1,21 +1,21 @@
 # Разработка Sky
 
-Sky v5 Beta распространяется как нативный `sky-rs`. Если хотите пользоваться Sky в своём агенте, скачайте готовый архив. Для разработки используйте репозиторий и стабильный Rust с Cargo. [Установка готовой версии](QUICKSTART.ru.md) · [Релиз v5 Beta](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.5.0.10)
+Sky 6.0.0 распространяется как нативный `sky-rs`. Если хотите пользоваться Sky в своём агенте, скачайте готовый архив. Для разработки используйте репозиторий и стабильный Rust с Cargo. [Установка готовой версии](QUICKSTART.ru.md) · [Релиз 6.0.0](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.6.0.0)
 
-[Архитектура Sky v5 Beta](ARCHITECTURE.ru.md) описывает путь задания от CLI и MCP до приёмки кандидата и записи результата.
+[Архитектура Sky 6.0.0](ARCHITECTURE.ru.md) описывает путь задания от CLI и MCP до приёмки кандидата и записи результата.
 
-Для тестовых установок и локальных прогонов задайте `SKY_TELEMETRY=off`. В 5.0.10 [отправка сводок](TELEMETRY.ru.md) включена по умолчанию. Тест установщика запускается в изолированных профилях и проверяет оба варианта.
+Для тестовых установок и локальных прогонов задайте `SKY_TELEMETRY=off`. В 6.0.0 [отправка сводок](TELEMETRY.ru.md) включена по умолчанию. Тест установщика запускается в изолированных профилях и проверяет оба варианта.
 
 ## Собрать версию релиза из исходников
 
 ```sh
 git clone https://github.com/teo-nex/Sky.git
 cd Sky
-git switch --detach v0.1.0-beta.5.0.10
+git switch --detach v0.1.0-beta.6.0.0
 cargo build --release --locked --manifest-path crates/sky/Cargo.toml --features standalone-client --bin sky-rs
 ```
 
-При стандартном каталоге сборки проверьте результат командой `./crates/sky/target/release/sky-rs --version`. В PowerShell выполните `& .\crates\sky\target\release\sky-rs.exe --version`. Если задан `CARGO_TARGET_DIR`, бинарник находится в его подкаталоге `release`. Для изменений v5 убедитесь, что ваша ветка включает этот релиз. Перед отправкой в `dev/main` проверьте `git merge-base --is-ancestor v0.1.0-beta.5.0.10 origin/dev/main`. Если команда завершилась с кодом 1, работайте от `origin/main` и укажите базу v5 при согласовании PR.
+При стандартном каталоге сборки проверьте результат командой `./crates/sky/target/release/sky-rs --version`. В PowerShell выполните `& .\crates\sky\target\release\sky-rs.exe --version`. Если задан `CARGO_TARGET_DIR`, бинарник находится в его подкаталоге `release`. Для изменений Sky 6 убедитесь, что ваша ветка включает этот релиз. Перед отправкой в `dev/main` проверьте `git merge-base --is-ancestor v0.1.0-beta.6.0.0 origin/dev/main`. Если команда завершилась с кодом 1, работайте от `origin/main` и укажите базу Sky 6 при согласовании PR.
 
 ## Где искать реализацию
 
@@ -26,7 +26,7 @@ cargo build --release --locked --manifest-path crates/sky/Cargo.toml --features 
 | `crates/sky/src/bin/sky-rs/remote/` | Контроллер SSH, исполнитель и обработка удалённых вызовов MCP |
 | `scripts/ci/` | Сборка архива и проверка установленного бинарника на каждой платформе |
 | `beta/` | Предыдущая поставка с Python для работы с её зафиксированными версиями |
-| `research/`, `docs/research/` | [Расчёт стоимости v5](RESULTS.ru.md), сводные данные и исторические отчёты |
+| `research/`, `docs/research/` | [Расчёт стоимости 5.0.8 RC4](RESULTS.ru.md), сводные данные и исторические отчёты |
 
 ## Проверить изменение и открыть PR
 

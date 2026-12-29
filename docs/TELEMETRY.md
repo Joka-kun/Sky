@@ -41,7 +41,7 @@ Reports exclude prompts, code, responses, file paths, project and user names, mo
 
 After eligible CLI or MCP tasks, a [background process](../crates/sky/src/bin/sky-rs/telemetry/send.rs) can send a rolling 30-day summary to `https://nexcoreai.ru/sky/v1/summary` in Russia. It batches completions, limits each payload to 32 KiB and waits at least 65 seconds between attempts for the same key. There is no model call for telemetry. Sky returns the task result without waiting for the server.
 
-On this branch, one helper waits for the next delivery window and includes tasks that finished during the wait. No extra task is needed. A network failure or HTTP 408, 429 or 5xx response can trigger one retry with the same rate limit. Running `sky-rs telemetry off` cancels a pending send. If the process exits before sending, the next task can trigger delivery. The published 5.0.9 and 5.0.10 clients require another task after the interval to report completions during the wait.
+In Sky 6, one helper waits for the next delivery window and includes tasks that finished during the wait. No extra task is needed. A network failure or HTTP 408, 429 or 5xx response can trigger one retry with the same rate limit. Running `sky-rs telemetry off` cancels a pending send. If the process exits before sending, the next task can trigger delivery. The published 5.0.9 and 5.0.10 clients require another task after the interval to report completions during the wait.
 
 Sky keeps every daily counter and fits the most recent events into the remaining space. If the counters alone exceed 32 KiB, preview reports the limit and the sender records `unavailable`. The local report still includes the full totals and up to 100 events with `--logs`.
 

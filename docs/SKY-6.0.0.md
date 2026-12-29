@@ -4,12 +4,20 @@
 
 **Classic is the default.** The standard package still installs `sky-rs`. Existing MCP registrations continue to use it. [Turbo](../crates/sky-turbo/README.md) is a separate experimental CLI and MCP server. Neither engine switches to the other automatically.
 
+[Download Classic and verify the checksum](sky-rs-port.md#build-and-install) · [Upgrade from 5.0.10](sky-rs-port.md#upgrade-from-5010) · [Platform checks](PLATFORMS.md)
+
 ## What changes for a coding agent
+
+- Classic keeps older tool results in the request until the context budget requires compaction. When the history fills up, it preserves more of the initial reads. This gives the provider a longer matching prefix to cache. Cache hits depend on the workload and provider.
+- The worker gets more specific feedback on invalid read ranges, task definitions and repeated checks. It can recover from context overflow and see how many calls remain before starting a large batch.
+- If a check tool is missing, Sky keeps the required check. If a task is cancelled, Sky checks the cancellation again before transferring files. The CLI keeps the evidence needed to inspect or undo an applied change even if writing the final response fails.
 
 - A task with several write targets can now prefill a bounded subset of files. Required specifications come first. If they cannot fit, the worker can read them explicitly. Check-only inputs stay out of the preview. Reads still count against the budget.
 - The brief workflow with lazy tools leaves the detailed formula examples in the compute tool. The first message retains instructions to use the original data and computed result.
 - For machine-readable output, add a check such as `sky-file-check json result.json total:integer,items:array,meta:object`. This requires one object with exactly the named fields. A failed check tells the worker which fields and types to supply. Use a separate test for values and nested fields.
 - The [Classic changes](CLASSIC-5.1.0.md) include retry limits, cancellation before delivery, corrected cache accounting and [telemetry recovery](TELEMETRY.md). Go source selection accepts a scoped `token.go`. Windows users can run Docker checks through a selected WSL2 distribution.
+
+Thanks to [tohumi](https://github.com/teo-nex/Sky/pull/102) for the worker prefill and economy changes, [Joka-kun](https://github.com/teo-nex/Sky/pull/104) for silent check guidance and [task validation](https://github.com/teo-nex/Sky/pull/124), and [varvbudi-netizen](https://github.com/teo-nex/Sky/pull/120) for the completion guard and cache routing fixes.
 
 ## Output budget
 
@@ -30,14 +38,19 @@ cargo test --locked --manifest-path crates/sky/Cargo.toml --features standalone-
 cargo build --locked --release --manifest-path crates/sky/Cargo.toml --features standalone-client --bin sky-rs
 ~~~
 
-The package version is `0.1.0-beta.6.0.0`. For Turbo, use the [separate build and offline tests](../crates/sky-turbo/README.md#build-and-inspect). Credit to [tohumi](https://github.com/teo-nex/Sky/pull/103) for the original engine. [Compact E16](https://github.com/teo-nex/Sky/pull/122) adds a revised implementation. This branch also covers cancel-before-start, failed streams and wrapped JSON results.
+The package version is `0.1.0-beta.6.0.0`. For Turbo, use the [separate build and offline tests](../crates/sky-turbo/README.md#build-and-inspect). Credit to [tohumi](https://github.com/teo-nex/Sky/pull/103) for the original engine. [Compact E16](https://github.com/teo-nex/Sky/pull/122) adds a revised implementation. Sky 6 also covers cancel-before-start, failed streams and wrapped JSON results.
 
 Earlier benchmarks apply to the builds named in those reports. Measure both agents, retries, cache reads and elapsed time on identical tasks before drawing conclusions about 6.0.0. See [benchmark methodology](BENCHMARKS.md).
 
 ## Русский
 
+[Установка и сверка контрольной суммы](QUICKSTART.ru.md) · [Переход с 5.0.10](QUICKSTART.ru.md#переход-с-5010) · [Проверки по платформам](PLATFORMS.md)
+
 **По умолчанию работает Classic.** Обычный пакет устанавливает `sky-rs`. Существующее подключение MCP продолжает работать через него. [Turbo](../crates/sky-turbo/README.md) собирается отдельно. Автоматического переключения между движками нет.
 
+- Classic сохраняет результаты инструментов в запросе, пока хватает контекста. При сжатии он дольше сохраняет начало истории чтений. Так провайдер может повторно использовать больше входных токенов из кеша. Доля попаданий зависит от модели и задачи.
+- Воркер получает подсказки при ошибках в задании, неверных диапазонах чтения и повторных провалах проверок. Он может восстановить историю после переполнения контекста и заранее оценить, хватит ли вызовов на серию действий.
+- Если инструмента для обязательной проверки нет, Sky сохраняет требование. Перед переносом правок Sky повторно проверяет отмену. Если CLI не смог вывести итог, данные о применении и откате остаются доступны.
 - Если файлов для правки много, Sky сначала подгружает задание, затем подходящие файлы в пределах лимита. Файлы только для проверок остаются закрытыми для воркера. Чтения учитываются в бюджете.
 - В коротком режиме с отложенной загрузкой инструментов подробные примеры вычислений приходят вместе с инструментом. В первом запросе остаётся указание считать по исходным данным.
 - Пример проверки ответа без Python — `sky-file-check json result.json total:integer,items:array,meta:object`. Sky проверит, что в файле ровно один объект, а поля и их типы совпадают. Лишние и повторяющиеся ключи, массив вокруг объекта и текст после ответа вызовут ошибку. Значения и вложенные поля проверяйте отдельным тестом.

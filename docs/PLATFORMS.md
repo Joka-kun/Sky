@@ -1,10 +1,10 @@
 # Platform support
 
-## Sky v5 Beta
+## Sky 6.0.0
 
-[5.0.10 downloads](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.5.0.10) · [5.0.10 platform checks and checksums](https://github.com/teo-nex/Sky/releases/download/v0.1.0-beta.5.0.10/QUALIFICATION.json) · [SSH setup](SKY-5-REMOTE.ru.md)
+[6.0.0 downloads](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.6.0.0) · [6.0.0 platform checks and checksums](https://github.com/teo-nex/Sky/releases/download/v0.1.0-beta.6.0.0/QUALIFICATION.json) · [SSH setup](SKY-5-REMOTE.ru.md)
 
-The [Antigravity CLI worker](ANTIGRAVITY-TEST.ru.md) is experimental. Windows x64 supports built-in file checks and Docker Desktop. The Windows test exercises CLI and MCP with a simulated executable. The offline macOS arm64 test exercises local CLI and MCP tasks with a simulated `agy` process and the native macOS sandbox. Live sign-in, model availability and billing depend on the account and remain unverified. See the linked qualification record for checks outside the platform matrix.
+The [Antigravity CLI worker](ANTIGRAVITY-TEST.ru.md) is experimental. Windows x64 supports built-in file checks, Docker Desktop and [Docker in WSL2](sky-rs-port.md#docker-in-wsl2). The Windows test exercises CLI and MCP with a simulated executable. The offline macOS arm64 test exercises local CLI and MCP tasks with a simulated `agy` process and the native macOS sandbox. Live sign-in, model availability and billing depend on the account and remain unverified. See the linked qualification record for checks outside the platform matrix.
 
 ## Previous release 5.0.3
 
@@ -12,7 +12,7 @@ The [Antigravity CLI worker](ANTIGRAVITY-TEST.ru.md) is experimental. Windows x6
 
 ## Previous release 5.0.2
 
-The [v5 Beta qualification record](https://github.com/teo-nex/Sky/releases/download/v0.1.0-beta.5.0.2/QUALIFICATION.json) links the [three builds](https://github.com/teo-nex/Sky/actions/runs/49277199666) to source `0c93cf2`. Test counts below use the standalone Rust client feature set. Each installed archive also completed three direct and three MCP tasks using an offline model fixture.
+The [5.0.2 qualification record](https://github.com/teo-nex/Sky/releases/download/v0.1.0-beta.5.0.2/QUALIFICATION.json) links the [three builds](https://github.com/teo-nex/Sky/actions/runs/49277199666) to source `0c93cf2`. Test counts below use the standalone Rust client feature set. Each installed archive also completed three direct and three MCP tasks using an offline model fixture.
 
 | Archive | Local checks | Rust passed / ignored | Applying a reviewed candidate |
 | --- | --- | ---: | --- |

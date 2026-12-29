@@ -60,25 +60,25 @@ On `SUCCEEDED`, inspect the returned `verified_artifact` or open the candidate o
 
 **Telemetry is on by default.** Choose **n** at installation or add `--no-telemetry` to `install`. Unattended installs use your saved choice, initially on. After tasks, Sky sends a random installation ID and [usage and error counters](TELEMETRY.md) to nexcoreai.ru in Russia. No code, prompts, file paths or raw logs. Turn it off anytime with `sky-rs telemetry off`.
 
-Download the archive for your OS and the separate `SHA256SUMS` from the public release. The table gives the checksum command for each archive. Match its SHA-256 to the line with the exact archive name before extracting it. Run the install commands below from the extracted directory. Allow at least 5 GiB of free space on the installation volume for runs. [v5 Beta downloads](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.5.0.10) · [Latest release](https://github.com/teo-nex/Sky/releases/latest)
+Download the archive for your OS and the separate `SHA256SUMS` from the public release. The table gives the checksum command for each archive. Match its SHA-256 to the line with the exact archive name before extracting it. Run the install commands below from the extracted directory. Allow at least 5 GiB of free space on the installation volume for runs. [6.0.0 downloads](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.6.0.0) · [Latest release](https://github.com/teo-nex/Sky/releases/latest)
 
 | Platform | Check the downloaded archive |
 | --- | --- |
-| macOS Apple Silicon | `shasum -a 256 sky-native-0.1.0-beta.5.0.10-macos-arm64.tar.gz` |
-| Windows x64, PowerShell | `Get-FileHash -Algorithm SHA256 .\sky-native-0.1.0-beta.5.0.10-windows-x86_64.tar.gz` |
-| Linux x64 | `sha256sum sky-native-0.1.0-beta.5.0.10-linux-x86_64.tar.gz` |
+| macOS Apple Silicon | `shasum -a 256 sky-native-0.1.0-beta.6.0.0-macos-arm64.tar.gz` |
+| Windows x64, PowerShell | `Get-FileHash -Algorithm SHA256 .\sky-native-0.1.0-beta.6.0.0-windows-x86_64.tar.gz` |
+| Linux x64 | `sha256sum sky-native-0.1.0-beta.6.0.0-linux-x86_64.tar.gz` |
 
 On macOS or Linux, install and check the receipt in the same shell.
 
 ```sh
-SKY="$HOME/.sky-native-5.0.10/bin/sky-rs"
-./sky-rs install --prefix "$HOME/.sky-native-5.0.10" && "$SKY" verify
+SKY="$HOME/.sky-native-6.0.0/bin/sky-rs"
+./sky-rs install --prefix "$HOME/.sky-native-6.0.0" && "$SKY" verify
 ```
 
 In Windows PowerShell, keep this session open for setup.
 
 ```powershell
-$prefix = Join-Path $env:USERPROFILE '.sky-native-5.0.10'
+$prefix = Join-Path $env:USERPROFILE '.sky-native-6.0.0'
 $sky = Join-Path $prefix 'bin\sky-rs.exe'
 .\sky-rs.exe install --prefix $prefix
 if ($LASTEXITCODE -eq 0) { & $sky verify }
@@ -95,17 +95,17 @@ SKY="$HOME/.sky-native/bin/sky-rs"
 
 The separate release `SHA256SUMS` covers the download archive. Inside the extracted archive a second `SHA256SUMS` covers the executable. If you also pass `install --sha256 DIGEST`, use the executable's digest. After installation, `verify` checks the files against the local installation receipt.
 
-### Upgrade from 5.0.9
+### Upgrade from 5.0.10
 
-Install 5.0.10 in a new directory. Complete `setup` and `doctor` there. If 5.0.9 is registered in the current Codex profile, use **the new binary** for both commands below. Set the old prefix to the actual directory on your machine. Run the second command only if the first succeeds.
+Install 6.0.0 in a new directory. Complete `setup` and `doctor` there. If 5.0.10 is registered in the current Codex profile, use **the new binary** for both commands below. Set the old prefix to the actual directory on your machine. Run the second command only if the first succeeds.
 
 ```sh
-"$SKY" agent-config --codex --unregister --base "$HOME/.sky-native-5.0.9" &&
+"$SKY" agent-config --codex --unregister --base "$HOME/.sky-native-5.0.10" &&
   "$SKY" agent-config --codex
 ```
 
 ```powershell
-& $sky agent-config --codex --unregister --base (Join-Path $env:USERPROFILE '.sky-native-5.0.9')
+& $sky agent-config --codex --unregister --base (Join-Path $env:USERPROFILE '.sky-native-5.0.10')
 if ($LASTEXITCODE -eq 0) { & $sky agent-config --codex }
 ```
 
@@ -265,7 +265,7 @@ Register the installed binary once per client. Open a new session after merging 
 | Codex | `agent-config --codex` updates the profile and installs `sky-info` and its prompt hook |
 | Pi, Oh My Pi, DSH, Hermes, OpenCode, Command Code | `agent-config --client pi --compact-replies` prints a fragment. Substitute `pi`, `omp`, `dsh`, `hermes`, `opencode` or `command-code` |
 
-In Sky 5.0.10, `install` bundles [a short reference skill](../crates/sky/skills/sky-info/SKILL.md) at `skills/sky-info/SKILL.md` inside the prefix. Only `agent-config --codex` registers it under the current `CODEX_HOME` or `~/.codex`. Plain `agent-config` only prints settings. Other skill-aware clients can import the bundled file manually.
+In Sky 6.0.0, `install` bundles [a short reference skill](../crates/sky/skills/sky-info/SKILL.md) at `skills/sky-info/SKILL.md` inside the prefix. Only `agent-config --codex` registers it under the current `CODEX_HOME` or `~/.codex`. Plain `agent-config` only prints settings. Other skill-aware clients can import the bundled file manually.
 
 - `info_skill.status = installed` records the file on disk. Check `$sky-info` and `sky_delegate` in a new client session.
 - `preserved` means an existing skill directory was left alone. Compare it with the bundled file.
@@ -353,7 +353,7 @@ For a read-only input containing a NUL byte or invalid UTF-8, the worker's `code
 
 ## Reuse one source file across tasks
 
-If several independent tasks need the same unchanged file, start a new Codex session with `SKY_PREFIX_READ=deepseek.js codex` after registering Sky 5.0.10. On PowerShell, run `$env:SKY_PREFIX_READ = 'deepseek.js'` before starting Codex. For other MCP clients, set the variable in the server environment. For the CLI, set it for `sky-rs run --scoped`. Clear the variable and restart the client to turn it off. This option is off by default.
+If several independent tasks need the same unchanged file, start a new Codex session with `SKY_PREFIX_READ=deepseek.js codex` after registering Sky 6.0.0. On PowerShell, run `$env:SKY_PREFIX_READ = 'deepseek.js'` before starting Codex. For other MCP clients, set the variable in the server environment. For the CLI, set it for `sky-rs run --scoped`. Clear the variable and restart the client to turn it off. This option is off by default.
 
 Use one exact project-relative path already granted for reading or writing. The option grants no extra access. Check-only inputs and the task file are excluded. Sky uses one ordinary `code_read` and places its untrusted tool result before the task contract in the provider request. The read costs a tool call and input tokens. It must fit in one page, 12,000 bytes and the available context. When the file is ineligible, the worker can still use its usual tools. Leave `prefill_sources`, `prefill_references` and `SKY_STUDY_PREFILL_CORE` off for this mode.
 
@@ -365,7 +365,7 @@ With ChatGPT sign-in or `loopback-responses`, read the run's `events.jsonl`. Eac
 
 In 5.0.9, two warm misses could cause direct ChatGPT to omit the routing hint for two requests. An internal budget reminder could also start a new user turn.
 
-Sky 5.0.10 keeps the first valid routing hint from a completed direct ChatGPT response for strict continuations of the same turn, including after zero cached tokens. Sky attaches budget and repair reminders to tool results. Each direct worker uses a random session ID, even when the operator sets a shared prompt key. A new user or instruction turn, changed prefix or settings, repeated input, failed or incomplete stream, or session change clears the hint. The local Responses gateway still disables hints for the remainder of a turn after two consecutive reported zero reads on comparable requests with at least 1,024 previous input tokens. Neither route sends extra inference requests to warm the cache.
+Since 5.0.10, Sky keeps the first valid routing hint from a completed direct ChatGPT response for strict continuations of the same turn, including after zero cached tokens. Sky attaches budget and repair reminders to tool results. Each direct worker uses a random session ID, even when the operator sets a shared prompt key. A new user or instruction turn, changed prefix or settings, repeated input, failed or incomplete stream, or session change clears the hint. The local Responses gateway still disables hints for the remainder of a turn after two consecutive reported zero reads on comparable requests with at least 1,024 previous input tokens. Neither route sends extra inference requests to warm the cache.
 
 Use the local log to distinguish client behavior from provider accounting.
 
@@ -445,7 +445,7 @@ Session delegation snapshots only selected files. Its working set is bounded at 
 
 For literal replacements, include a representative file or excerpt under `check_inputs` with its original indentation and line endings. Run the transformation against it and check the output. A syntax check alone cannot detect a missing anchor.
 
-In Sky 5.0.10, a second and fourth failure of the same set of checks can prompt the worker to inspect the diagnostic and change approach. The local `verification_repeated` event records the round count, whether the revision and diagnostics matched the previous failure and whether Sky stopped. Four consecutive identical failures on one revision, or three repetitions of the same two failing revisions and diagnostics, stop with `NO_VERIFY_PROGRESS`. Reads and edits between checks do not count as verification rounds. A passing check suite breaks the streak. A changed failure set, timeout, truncated output or ambiguous verification batch also breaks it. The original checks remain required. The v1 telemetry summary groups this local error under `TOOL_FAILED`.
+In Sky 6.0.0, a second and fourth failure of the same set of checks can prompt the worker to inspect the diagnostic and change approach. The local `verification_repeated` event records the round count, whether the revision and diagnostics matched the previous failure and whether Sky stopped. Four consecutive identical failures on one revision, or three repetitions of the same two failing revisions and diagnostics, stop with `NO_VERIFY_PROGRESS`. Reads and edits between checks do not count as verification rounds. A passing check suite breaks the streak. A changed failure set, timeout, truncated output or ambiguous verification batch also breaks it. The original checks remain required. The v1 telemetry summary groups this local error under `TOOL_FAILED`.
 
 If the parent knows the package and a distinctive string but not the exact file, it can send one `sky_delegate` request without first listing or searching the package:
 
@@ -460,7 +460,7 @@ If the parent knows the package and a distinctive string but not the exact file,
 }
 ```
 
-In Sky 5.0.10, `files` selects non-hidden UTF-8 source files in one directory (`*.py` for the project root). Supported suffixes include `py`, `rs`, `go`, `js`, `jsx`, `ts`, `tsx`, `java`, `kt`, `swift`, `c`, `h`, `cc`, `cpp`, `hpp`, `rb`, `php` and `cs`. Sky scans up to 2,048 directory entries without descending into subdirectories. Files in `check_inputs` remain pinned for verification and are excluded from target selection, even if they contain the literal. If no eligible files remain, Sky stops before inference.
+In Sky 6.0.0, `files` selects non-hidden UTF-8 source files in one directory (`*.py` for the project root). Supported suffixes include `py`, `rs`, `go`, `js`, `jsx`, `ts`, `tsx`, `java`, `kt`, `swift`, `c`, `h`, `cc`, `cpp`, `hpp`, `rb`, `php` and `cs`. Sky scans up to 2,048 directory entries without descending into subdirectories. Files in `check_inputs` remain pinned for verification and are excluded from target selection, even if they contain the literal. If no eligible files remain, Sky stops before inference.
 
 - Supply `edit_contains` to grant writes to the only file containing a case-sensitive, single-line literal. It must fit in 256 UTF-8 bytes and have at least three bytes after trimming whitespace. Comments and strings count. Zero or multiple matching files stop the request before inference.
 - Omit `edit_contains` to let the worker choose among up to 64 eligible files. Sky permits at most one changed file. The native model receives instructions to make a minimal edit and batch verification. The Antigravity CLI receives the limit in both the prompt and `SKY-BRIEF.md`, and Sky runs the checks itself. Sky rejects a candidate that exceeds the limit.
