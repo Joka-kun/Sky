@@ -1096,8 +1096,8 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let runs = temp.path();
         let key = "a".repeat(64);
-        let write = |id: u64, release: u64| {
-            let path = write_run(runs, id, id, "DONE");
+        let write = |runs: &Path, id: u64, release: u64, status: &str| {
+            let path = write_run(runs, id, id, status);
             let ticket = crate::telemetry::ticket(&key, &format!("run-{id:032x}"));
             let event = obj(vec![
                 ("event", s("run_start")),
@@ -1117,7 +1117,7 @@ mod tests {
         };
         // Interleave versions so bucket iteration cannot determine recency.
         for id in 1..=100 {
-            write(id, id % 93);
+            write(runs, id, id % 93, "DONE");
         }
         let upload = || summarize_period(runs, 30, 1000, true, Some(&key));
         let local = summarize(runs, 30, 1000, true).unwrap();
@@ -1146,9 +1146,32 @@ mod tests {
         assert!((1..100).contains(&kept.len()));
         assert_eq!(kept, (101 - kept.len() as u64..=100).collect::<Vec<_>>());
 
+        // Dense errors must shed only entire optional breakdowns.
+        let failures = TempDir::new().unwrap();
+        for id in 1..=100 {
+            write(failures.path(), id, id % 83, "FAILED");
+        }
+        let dense = summarize_period(failures.path(), 30, 1000, true, Some(&key)).unwrap();
+        assert!(stringify(&dense).len() <= MAX_UPLOAD_BYTES);
+        let rows = dense.get("buckets").unwrap().as_array().unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|r| number(r, "failed").unwrap())
+                .sum::<u64>(),
+            100
+        );
+        let mut covered = 0;
+        for row in rows {
+            if let Some(stats) = row.get("failure_stats") {
+                assert_eq!(stats.get("unknown"), row.get("errors"));
+                covered += 1;
+            }
+        }
+        assert!((1..rows.len()).contains(&covered));
+
         // Never replace a complete rolling summary with partial totals.
         for id in 101..=127 {
-            write(id, id - 8);
+            write(runs, id, id - 8, "DONE");
         }
         assert!(upload().is_err());
         assert!(summarize(runs, 30, 1000, true).is_ok());

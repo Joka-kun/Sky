@@ -18,7 +18,7 @@ def cli(binary, profile, *args, ok=True):
     env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "WINDIR") if k in os.environ}
     env["SKY_TELEMETRY"] = "off"
     env.update(CODEX_HOME=str(profile), HOME=str(profile.parent), USERPROFILE=str(profile.parent))
-    result = subprocess.run([binary, *args], env=env, capture_output=True, text=True, timeout=60)
+    result = subprocess.run([binary, *args], env=env, capture_output=True, encoding="utf-8", timeout=60)
     if ok:
         assert result.returncode == 0, (args, result.stderr)
         return json.loads(result.stdout)
@@ -237,7 +237,11 @@ with tempfile.TemporaryDirectory() as tmp:
     for row in extras:
         path = Path(row["path"])
         assert row["status"] == "installed"
-        assert path.read_bytes() == (base / path.relative_to(profile)).read_bytes()
+        # Windows receipts may use the extended-length prefix. Compare
+        # identity against the expected profile before verifying its bytes.
+        relative = Path("skills") / path.parent.name / "SKILL.md"
+        assert path.samefile(profile / relative)
+        assert path.read_bytes() == (base / relative).read_bytes()
     edited_extra = Path(extras[1]["path"])
     edited_extra.write_bytes(b"custom review skill")
     original_skill_time = skill.stat().st_mtime_ns
@@ -373,7 +377,7 @@ with tempfile.TemporaryDirectory() as tmp:
         if index == 1:
             # Simulate the legacy installer, then upgrade and restore its boolean on uninstall.
             record = next(f for f in (base / "codex-registrations").glob("*.json")
-                          if Path(json.loads(f.read_text())["path"]) == config.resolve())
+                          if Path(json.loads(f.read_text())["path"]).samefile(config))
             data = json.loads(record.read_text())
             data["wait_origin"] = "bool"
             record.write_text(json.dumps(data))

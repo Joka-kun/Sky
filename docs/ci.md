@@ -17,7 +17,8 @@ runs only one matrix at a time and uses the latest integration head on its
 next poll. Access to the GitHub account stays on the coordinator.
 
 Each runner uses the repository lockfile and the standalone features, runs the
-Rust tests, builds the native archive and verifies installation. The installed
+Rust tests, checks hooks, skill registration and telemetry controls in temporary
+profiles, builds the native archive and verifies installation. The installed
 smoke exercises doctor, Codex MCP registration, project policy, delegation and
 cancellation against a loopback model fixture. macOS uses the native sandbox.
 Windows and Linux use a pinned local Docker image with Python. Each run stores
