@@ -176,6 +176,52 @@ fn stale_read_hint_survives_projection_history_and_outbound_render() {
 }
 
 #[test]
+fn read_cursor_cannot_be_combined_with_line_bounds() {
+    let mut read = call("code_read");
+    let raw = failure("INVALID_ARGUMENTS", "untrusted correction");
+    let cursor = format!("{}:129:14:274", "a".repeat(64));
+    for args in [
+        r#"{"cursor":"NEXT","path":"x.py","start":129}"#,
+        r#"{"cursor":"NEXT","end":274,"path":"x.py"}"#,
+        r#"{"cursor":"NEXT","end":400,"path":"x.py","start":129}"#,
+    ] {
+        let args = args.replace("NEXT", &cursor);
+        assert!(
+            crate::model_history::validate_resume_arguments("code_read", &args, 128000).is_err()
+        );
+        read.arguments = json::parse(&args).unwrap();
+        let projected = project(&read, &raw, &[], 128000).unwrap();
+        assert_eq!(
+            projected.get("message").and_then(J::as_str),
+            Some(crate::tool_text::CURSOR_RANGE_MESSAGE)
+        );
+        let transcript = history(&read, &projected);
+        validate_public_history(&transcript, &[], 128000).unwrap();
+        assert!(
+            json::stringify(&crate::model_wire::render(&transcript))
+                .contains(crate::tool_text::CURSOR_RANGE_MESSAGE)
+        );
+        assert!(validate_public_history(&history(&read, &raw), &[], 128000).is_err());
+    }
+    for args in [
+        r#"{"cursor":"opaque","end":5,"path":"x.py"}"#,
+        r#"{"cursor":"NEXT","end":5,"path":"x.py","start":10}"#,
+        r#"{"cursor":"NEXT","end":5,"other":3,"path":"x.py"}"#,
+    ] {
+        read.arguments = json::parse(&args.replace("NEXT", &cursor)).unwrap();
+        let projected = project(&read, &raw, &[], 128000).unwrap();
+        assert!(validate_public_history(&history(&read, &projected), &[], 128000).is_err());
+    }
+    read.arguments = json::parse(r#"{"path":"x.py","cursor":"opaque"}"#).unwrap();
+    assert!(
+        project(&read, &raw, &[], 128000)
+            .unwrap()
+            .get("message")
+            .is_none()
+    );
+}
+
+#[test]
 fn read_past_eof_projects_only_a_bounded_line_count() {
     let mut call = call("code_read");
     call.arguments = json::parse(r#"{"path":"x.py","start":12}"#).unwrap();

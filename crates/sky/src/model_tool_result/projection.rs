@@ -36,10 +36,11 @@ pub(super) fn trusted_error_hint(
     if call.name == "code_compute" && code == "INVALID_ARGUMENTS" {
         return crate::model_compute::trusted_hint(message).map(str::to_string);
     }
-    if call.name == "code_read"
-        && code == "INVALID_ARGUMENTS"
-        && call.arguments.get("cursor").is_none()
-    {
+    if call.name == "code_read" && code == "INVALID_ARGUMENTS" {
+        if call.arguments.get("cursor").is_some() {
+            return (call.arguments.get("start").is_some() || call.arguments.get("end").is_some())
+                .then(|| crate::tool_text::CURSOR_RANGE_MESSAGE.to_owned());
+        }
         let start = call.arguments.get("start")?.as_u64()?;
         return crate::tool_text::trusted_eof_message(message?, start);
     }
