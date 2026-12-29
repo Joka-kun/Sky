@@ -133,6 +133,7 @@ struct Daily {
     handoff: u64,
     handoff_reasons: Counts,
     errors: Counts,
+    failure_stats: Option<Value>,
     cancel_sources: Counts,
     timed: u64,
     elapsed_ms: u64,
@@ -256,7 +257,7 @@ impl Daily {
     }
 
     fn json(self, day: u64, release: String) -> Value {
-        obj(vec![
+        let mut fields = vec![
             ("day", n(day)),
             ("version", s(release)),
             ("done", n(self.done)),
@@ -280,7 +281,11 @@ impl Daily {
             ("cache_requests", n(self.cache_requests)),
             ("cache_hits", n(self.cache_hits)),
             ("logs", Value::Array(self.logs)),
-        ])
+        ];
+        if let Some(stats) = self.failure_stats {
+            fields.push(("failure_stats", stats));
+        }
+        obj(fields)
     }
 }
 
@@ -405,7 +410,7 @@ fn load(root: &Root, id: &str, local_start: Option<u64>) -> Option<(Value, &'sta
     Some((result, status))
 }
 
-// Local support output only. No raw fields or change to the v1 wire schema.
+// A missing observation is distinct from an explicit zero.
 #[derive(Default)]
 struct Attempts {
     zero: u64,
@@ -449,19 +454,45 @@ impl Diagnostics {
             return;
         }
         self.errors.entry(code).or_default().add(result);
-        // Keep local causes separate from the coarser relay categories.
-        // Never echo arbitrary backend strings, arguments or executable paths.
-        let detail = match (get_str(result, "error_code"), get_str(result, "error")) {
-            (Some(sky::model_loop::NATIVE_SUBPROCESS_DENIED), _) => "NATIVE_SUBPROCESS_DENIED",
-            (Some(sky::model_loop::NO_VERIFY_PROGRESS), _) => "NO_VERIFY_PROGRESS",
+        // A detail is a subset of its category. Never copy backend strings.
+        let detail = match (
+            code,
+            get_str(result, "error_code"),
+            get_str(result, "error"),
+        ) {
+            ("CHECK_BACKEND_FAILED", Some(sky::model_loop::NATIVE_SUBPROCESS_DENIED), _) => {
+                "NATIVE_SUBPROCESS_DENIED"
+            }
+            ("TOOL_FAILED", Some(sky::model_loop::NO_VERIFY_PROGRESS), _) => "NO_VERIFY_PROGRESS",
             (
-                Some("CHECK_BACKEND_FAILED"),
+                "CHECK_BACKEND_FAILED",
+                _,
                 Some("Cannot connect to the configured OCI engine" | "OCI socket unavailable"),
             ) => "OCI_UNAVAILABLE",
-            (Some("CHECK_BACKEND_FAILED"), Some("Image not installed")) => "CHECK_IMAGE_MISSING",
+            ("CHECK_BACKEND_FAILED", _, Some("Image not installed")) => "CHECK_IMAGE_MISSING",
             _ => return,
         };
         *self.details.entry(detail).or_default() += 1;
+    }
+
+    fn failure_stats(self) -> Value {
+        let phase = |count: fn(&Attempts) -> u64| {
+            counts(
+                self.errors
+                    .iter()
+                    .filter_map(|(&code, attempts)| {
+                        let value = count(attempts);
+                        (value > 0).then_some((code, value))
+                    })
+                    .collect(),
+            )
+        };
+        obj(vec![
+            ("zero", phase(|a| a.zero)),
+            ("positive", phase(|a| a.positive)),
+            ("unknown", phase(|a| a.unknown)),
+            ("details", counts(self.details)),
+        ])
     }
 
     fn json(self, days: u64, today: u64, groups: impl Iterator<Item = Daily>) -> Value {
@@ -572,6 +603,7 @@ fn scan(
     let today = now / DAY_MS;
     let first = today.saturating_sub(days - 1);
     let mut groups = BTreeMap::<(u64, String), Daily>::new();
+    let mut failures = BTreeMap::new();
     let mut recent = BTreeMap::new();
     let mut skipped = 0;
     let mut included = 0;
@@ -601,6 +633,12 @@ fn scan(
         let daily = groups.entry(key.clone()).or_default();
         let before = daily.cache_known;
         let (code, ms) = daily.record(&result, status);
+        if secret.is_some() && matches!(status, "FAILED" | "INCOMPLETE_SUBMISSION" | "TIMEOUT") {
+            failures
+                .entry(key.clone())
+                .or_insert_with(Diagnostics::default)
+                .record(&result, status, code);
+        }
         if let Some(stats) = diagnostic.as_mut() {
             stats.record(&result, status, code);
         } else if daily.cache_known > before
@@ -646,8 +684,8 @@ fn scan(
             .collect();
         document(days, today, rows)
     };
-    // A replacement summary must retain every counter. Only the optional
-    // journal can shrink. Measure the same compact JSON used by the sender.
+    // Preserve all v1 totals. Fit complete breakdowns newest first, then the
+    // journal. An omitted breakdown means no coverage, never zero failures.
     let mut remaining = if secret.is_some() {
         let bytes = sky::json::stringify(&report(groups.clone())).len();
         Some(
@@ -658,6 +696,16 @@ fn scan(
     } else {
         None
     };
+    if let Some(room) = &mut remaining {
+        for (key, diagnostics) in failures.into_iter().rev() {
+            let stats = diagnostics.failure_stats();
+            let bytes = r#","failure_stats":"#.len() + sky::json::stringify(&stats).len();
+            if bytes <= *room {
+                groups.get_mut(&key).expect("recorded group").failure_stats = Some(stats);
+                *room -= bytes;
+            }
+        }
+    }
     for (key, event) in recent.into_values().rev() {
         let logs = &mut groups.get_mut(&key).expect("recorded group").logs;
         if let Some(room) = &mut remaining {
@@ -753,6 +801,64 @@ mod tests {
         assert!(!stringify(&report).contains("CANARY"));
         assert!(!stringify(&report).contains("run-"));
         assert!(!stringify(&summarize(runs, 1, 200, true).unwrap()).contains("zero_attempts"));
+    }
+
+    #[test]
+    fn upload_splits_only_eligible_failures_and_never_copies_evidence() {
+        let temp = TempDir::new().unwrap();
+        let runs = temp.path();
+        let key = "a".repeat(64);
+        for id in 0..=4 {
+            let path = write_run(runs, id, 100, if id == 2 { "TIMEOUT" } else { "FAILED" });
+            let ticket = crate::telemetry::ticket(&key, &format!("run-{id:032x}"));
+            if id != 4 {
+                let event = obj(vec![
+                    ("event", s("run_start")),
+                    ("ts_ms", n(100)),
+                    ("usage_ticket", s(&ticket)),
+                ]);
+                fs::write(
+                    path.join("events.jsonl"),
+                    stringify(&event)
+                        + "
+",
+                )
+                .unwrap();
+            }
+            let receipt = path.join("RESULT.json");
+            let mut row = crate::util::read_json(&receipt, 8192).unwrap();
+            if id < 2 {
+                crate::util::set_field(&mut row, "error_code", s("CHECK_BACKEND_FAILED"));
+                crate::util::set_field(
+                    &mut row,
+                    "error",
+                    s(if id == 0 {
+                        "OCI socket unavailable"
+                    } else {
+                        "Image not installed"
+                    }),
+                );
+                crate::util::set_field(&mut row, "usage", obj(vec![("observed_attempts", n(id))]));
+            }
+            fs::write(receipt, stringify(&row)).unwrap();
+        }
+        let upload = summarize_period(runs, 1, 200, true, Some(&key)).unwrap();
+        let row = &upload.get("buckets").unwrap().as_array().unwrap()[0];
+        let stats = row.get("failure_stats").unwrap();
+        for phase in ["zero", "positive"] {
+            assert_eq!(
+                number(stats.get(phase).unwrap(), "CHECK_BACKEND_FAILED"),
+                Some(1)
+            );
+        }
+        assert_eq!(number(stats.get("unknown").unwrap(), "OTHER"), Some(2));
+        for cause in ["OCI_UNAVAILABLE", "CHECK_IMAGE_MISSING"] {
+            assert_eq!(number(stats.get("details").unwrap(), cause), Some(1));
+        }
+        for private in ["CANARY", "Image not installed", "OCI socket", "run-", &key] {
+            assert!(!stringify(&upload).contains(private));
+        }
+        assert!(!stringify(&summarize(runs, 1, 200, true).unwrap()).contains("failure_stats"));
     }
 
     #[test]

@@ -15,7 +15,7 @@ Run the binary from the installation you want to manage. If it is on your PATH, 
 | `sky-rs telemetry on` | Turns reporting back on with a new key. Only tasks started after reactivation qualify. |
 | `sky-rs telemetry preview` | Shows the JSON body currently eligible for upload. It omits the private installation key. |
 | `sky-rs telemetry local --days 7 --logs` | Reads local receipts for seven days, including periods when reporting was off. The range is 1–30 days. |
-| `sky-rs telemetry diagnose --days 7` | Shows local errors by code, distinguishing zero, positive and unknown model attempts. Includes offline periods. The `details` field breaks down a subset already counted in `errors`. These fields stay local. |
+| `sky-rs telemetry diagnose --days 7` | Shows local errors by code, distinguishing zero, positive and unknown model attempts. Includes offline periods. The `details` field breaks down a subset already counted in `errors`. This command never uploads data. |
 
 For legacy 4.9.2 runs missing a status, the local report counts a success only if the matching receipt and complete journal both confirm successful submission. Automatic reports and previews exclude these records.
 
@@ -30,6 +30,7 @@ Set `DO_NOT_TRACK=1` or `SKY_TELEMETRY=off` in the environment of the Sky proces
 Sky uses worker statistics to estimate active installations, find common failure codes and measure token and cache use. The [report builder](../crates/sky/src/bin/sky-rs/telemetry_report.rs) reads local receipts and selects only these fields.
 
 - UTC day, system family, Sky version, counts by outcome, error and handoff categories, duration and model attempts.
+- When space permits, Sky 6 counts failures and timeouts per code with zero, positive or unknown model attempts. An attempt does not confirm delivery. Four optional counts refine existing totals for an unavailable container engine, missing image, denied subprocess or stalled verification. Missing breakdowns are not zeros.
 - Reported worker input, output and cached input tokens, plus the number of requests with cache data and cache hits when available. Coverage counts distinguish missing data from zero.
 - Up to 100 recent events with day, UTC hour, fixed status and code, and elapsed milliseconds. No raw log lines.
 - A random installation key in the HTTPS authorization header. The server stores its hash. A reinstall or reactivation can count the same person twice. Counts describe reporting installations and do not establish unique people.
