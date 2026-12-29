@@ -284,3 +284,39 @@ fn large_history_makes_room_once_then_keeps_the_prefix_stable() {
     }
     assert!(saw_compaction);
 }
+
+#[test]
+fn read_heavy_session_rewrites_the_prefix_less_often_under_the_same_budget() {
+    const BUDGET: usize = 192_000;
+    let cancel = AtomicBool::new(false);
+    let mut history = initial_history();
+    let mut legacy = history.clone();
+    let mut notices = BudgetNotices::default();
+    let mut old_indices = Vec::new();
+    let (mut rewrites, mut legacy_rewrites) = (0, 0);
+    for i in 0..48 {
+        let turn = make_read_batch_turn(i, 2, 45, 0);
+        let before = history.clone();
+        let old_before = legacy.clone();
+        commit_validated_tool_turn(
+            &mut notices,
+            &mut history,
+            &turn,
+            &[],
+            BUDGET,
+            Deadline::Unlimited,
+            &cancel,
+        )
+        .unwrap();
+        legacy_commit_tool_turn(&mut old_indices, &mut legacy, &turn, &[], BUDGET).unwrap();
+        assert_cache_matches_history(&notices, &history);
+        assert!(canonical_json_len(&history, 0, BUDGET).unwrap() <= BUDGET);
+        let current = history.as_array().unwrap();
+        let other = legacy.as_array().unwrap();
+        assert_eq!(&current[current.len() - 3..], &other[other.len() - 3..]);
+        rewrites += usize::from(!current.starts_with(before.as_array().unwrap()));
+        legacy_rewrites += usize::from(!other.starts_with(old_before.as_array().unwrap()));
+    }
+    eprintln!("prefix rewrites in 48 batches: {rewrites}, legacy: {legacy_rewrites}");
+    assert!(rewrites > 0 && rewrites * 2 <= legacy_rewrites);
+}
