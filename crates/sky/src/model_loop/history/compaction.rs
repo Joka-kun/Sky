@@ -45,6 +45,34 @@ pub(super) fn compact_older_read_history(
     budget: usize,
     notices: &mut BudgetNotices,
 ) -> Option<usize> {
+    // At capacity, evicting a single old page on every request invalidates
+    // almost the entire cached prefix on every subsequent turn. On large
+    // read-heavy histories, amortize that cost over a few turns. The optional
+    // pass may only touch the older half of the eligible pages. A failed
+    // attempt stages no mutations and the hard limit still gets its own pass.
+    if budget >= 96_000
+        && let Some(len) = try_compact(
+            committed,
+            prepared,
+            protected_ids,
+            budget - (budget / 8).min(24_000),
+            notices,
+            true,
+        )
+    {
+        return Some(len);
+    }
+    try_compact(committed, prepared, protected_ids, budget, notices, false)
+}
+
+fn try_compact(
+    committed: &mut JsonValue,
+    prepared: &PreparedTurn<'_>,
+    protected_ids: &HashSet<String>,
+    budget: usize,
+    notices: &mut BudgetNotices,
+    reserve: bool,
+) -> Option<usize> {
     let base_len = {
         let cache = ensure_len_cache(committed, notices).ok()?;
         cache.canonical_len
@@ -117,7 +145,14 @@ pub(super) fn compact_older_read_history(
 
     let ref_stub = format!("{COMPACTED_READ_PREFIX}(referenced page); re-read the required range.");
 
-    for (pos, entry) in cache.compactable_reads.iter().enumerate() {
+    let mut candidates = cache.compactable_reads.as_slice();
+    if reserve {
+        if candidates.len() < 8 {
+            return None;
+        }
+        candidates = &candidates[..candidates.len() / 2];
+    }
+    for (pos, entry) in candidates.iter().enumerate() {
         if protected_ids.contains(&entry.call_id) {
             continue;
         }

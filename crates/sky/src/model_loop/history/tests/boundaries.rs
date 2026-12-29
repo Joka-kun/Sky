@@ -229,3 +229,58 @@ fn adversarial_boundaries_min_bytes_out_of_order_ref_and_failed_batch_rollback()
             .contains(REPEATED_READ_PREFIX)
     );
 }
+
+#[test]
+fn large_history_makes_room_once_then_keeps_the_prefix_stable() {
+    let cancel = AtomicBool::new(false);
+    let mut history = initial_history();
+    let mut notices = BudgetNotices::default();
+    let mut saw_compaction = false;
+    const BUDGET: usize = 192_000;
+    for i in 0..40 {
+        let turn = make_read_batch_turn(i, 2, 45, 0);
+        let before = history.as_array().unwrap().clone();
+        let fits = history_pair_len(&history, &turn, &[], BUDGET).is_ok();
+        commit_validated_tool_turn(
+            &mut notices,
+            &mut history,
+            &turn,
+            &[],
+            BUDGET,
+            Deadline::Unlimited,
+            &cancel,
+        )
+        .unwrap();
+        assert_cache_matches_history(&notices, &history);
+        if fits {
+            assert!(history.as_array().unwrap().starts_with(&before));
+            continue;
+        }
+        saw_compaction = true;
+        assert!(canonical_json_len(&history, 0, BUDGET).unwrap() <= BUDGET - 24_000);
+        let items = history.as_array().unwrap();
+        assert_eq!(&items[..2], &before[..2]);
+        assert_eq!(
+            &items[before.len() - 3..before.len()],
+            &before[before.len() - 3..]
+        );
+        let stable = items.clone();
+        for j in i + 1..=i + 2 {
+            let next = make_read_batch_turn(j, 2, 45, 0);
+            commit_validated_tool_turn(
+                &mut notices,
+                &mut history,
+                &next,
+                &[],
+                BUDGET,
+                Deadline::Unlimited,
+                &cancel,
+            )
+            .unwrap();
+            assert!(history.as_array().unwrap().starts_with(&stable));
+            assert_cache_matches_history(&notices, &history);
+        }
+        break;
+    }
+    assert!(saw_compaction);
+}
