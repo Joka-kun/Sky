@@ -389,7 +389,32 @@ pub(super) fn compile_briefing_messages(
     {
         system_instructions.push_str("\nNo write target appears in the input list. For a requested new file, use code_change create directly. Do not spend a read on a file known to be missing. If it already exists, read it before editing.");
     }
-    if table_task.is_none()
+    // A prose spec for a multi-file implementation often contains examples.
+    // Keep the computation manual available on demand, out of the default plan.
+    let implementation = draft.write_scope.len() > 1
+        && draft.write_scope.iter().any(|name| {
+            matches!(
+                name.rsplit_once('.').map(|(_, ext)| ext),
+                Some(
+                    "rs" | "py"
+                        | "js"
+                        | "ts"
+                        | "jsx"
+                        | "tsx"
+                        | "go"
+                        | "java"
+                        | "c"
+                        | "cpp"
+                        | "cs"
+                        | "rb"
+                        | "swift"
+                        | "kt"
+                )
+            )
+        });
+    if implementation && table_task.is_none() {
+        system_instructions.push_str("\nFor multi-file implementations, read the spec and key interfaces, then write a working first part early. Implement the general algorithm in the target language. Use small edits and bounded reads for missing definitions. Avoid planning the whole solution in one response. Reserve time for requested tests, docs and verification.");
+    } else if table_task.is_none()
         && draft
             .inputs
             .iter()
@@ -417,7 +442,10 @@ pub(super) fn compile_briefing_messages(
         system_instructions.push_str(crate::gltf_track::FORM);
         system_instructions.push_str("\nFor 3D rotations code_compute supports orient3([forward xyz],[up xyz]) and rotate3([quaternion xyzw],[vector xyz]), expressed in the same frame. When creating embedded float buffers, code_compute expr pack_f32le([numbers]) returns exact little-endian base64 and byte_length. Copy both into the data URI and buffer declaration.");
     }
-    system_instructions.push_str("\nFor multi-step numerical results, verify the value with code_compute or an independent calculation before writing. For fractional or trigonometric math use a SQLite SELECT without a path. Test the requested property from the proposed values, independently of the formula used to generate them. Batch the first read of existing files you will change, even empty ones, with relevant input reads.");
+    if !implementation || table_task.is_some() {
+        system_instructions.push_str("\nFor multi-step numerical results, verify the value with code_compute or an independent calculation before writing. For fractional or trigonometric math use a SQLite SELECT without a path. Test the requested property from the proposed values, independently of the formula used to generate them.");
+    }
+    system_instructions.push_str("\nBatch the first read of existing files you will change, even empty ones, with relevant input reads.");
     #[cfg(feature = "study-post-write-receipt")]
     {
         system_instructions = system_instructions.replace(

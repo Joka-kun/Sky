@@ -172,7 +172,8 @@ impl Session<'_> {
                 Next::Retry => continue,
                 Next::Committed(turn) => {
                     let repair_hint = verification::review(&self.turns)?
-                        .or_else(|| pressure::repeated_invalid_compute(&self.turns));
+                        .or_else(|| pressure::repeated_invalid_compute(&self.turns))
+                        .or_else(|| pressure::read_pressure(&self.turns));
                     if let ToolTurn::Verified { history_retained } = turn
                         && self.accept_submission(tools, until, cancel, history_retained)?
                     {

@@ -547,3 +547,21 @@ fn compact_compute_hint_keeps_the_contract_and_defers_only_the_manual() {
         long.len()
     );
 }
+
+#[test]
+fn multi_file_implementation_keeps_the_contract_and_defers_calculator_details() {
+    let mut task = draft();
+    task.write_scope.push("tests/test_solution.py".into());
+    let messages = compile_briefing_messages(&task, &J::Array(vec![]), false, &Default::default());
+    let system = messages.as_array().unwrap()[0]
+        .get("content")
+        .unwrap()
+        .as_str()
+        .unwrap();
+    assert!(system.contains("working first part"));
+    assert!(system.contains("Batch the first read"));
+    assert!(system.contains("STALE_READ"));
+    assert!(system.contains("complete:true"));
+    assert!(!system.contains("foldmap(data"));
+    assert!(!system.contains("multi-step numerical results"));
+}

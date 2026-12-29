@@ -76,20 +76,59 @@ pub(super) fn compact_results(
 }
 
 // Look only at validated outcomes. Never copy input, arguments or provider
-// text into the guidance. An intervening successful call resets the streak.
+// text into the guidance. Successful calculations, edits and checks reset the streak.
 pub(super) fn repeated_invalid_compute(turns: &[one_turn::Outcome]) -> Option<&'static str> {
     let calls = turns
         .iter()
         .rev()
         .flat_map(|t| t.tool_calls.iter().zip(&t.tool_results).rev());
-    let count = calls
-        .take_while(|(call, result)| {
-            call.name == "code_compute"
-                && result.get("ok").and_then(JsonValue::as_bool) == Some(false)
-                && result.get("code").and_then(JsonValue::as_str) == Some("INVALID_ARGUMENTS")
-        })
-        .count();
-    (count == 2 || count == 4).then_some("Repeated invalid code_compute calls. Check its schema and the last error. Each call starts fresh. Try a single small expression with a granted input or use the existing evidence and move on. Reserve calls for editing and verification.")
+    let mut failures = 0;
+    for (index, (call, result)) in calls.take(8).enumerate() {
+        if result.get("ok").and_then(JsonValue::as_bool) == Some(true)
+            && matches!(
+                call.name.as_str(),
+                "code_compute" | "code_change" | "code_write" | "code_verify"
+            )
+        {
+            break;
+        }
+        if call.name == "code_compute"
+            && result.get("ok").and_then(JsonValue::as_bool) == Some(false)
+            && result.get("code").and_then(JsonValue::as_str) == Some("INVALID_ARGUMENTS")
+        {
+            failures += 1;
+        } else if index == 0 {
+            return None;
+        }
+    }
+    match failures {
+        2 => Some(
+            "Repeated invalid code_compute calls. Check its schema and the last error. Each call starts fresh. Try a single small expression with a granted input or use the existing evidence and move on. Reserve calls for editing and verification.",
+        ),
+        4 => Some(
+            "Change the calculation strategy. Use a minimal valid example before extending it. Formulas use map(list,expr) with implicit x,i and fold(list,init,expr) with implicit acc,x,i. SQL supports non-recursive CTEs. Pass path each time data is needed.",
+        ),
+        _ => None,
+    }
+}
+
+// Warn only as a batch crosses a threshold, never on every later request.
+pub(super) fn read_pressure(turns: &[one_turn::Outcome]) -> Option<&'static str> {
+    let current = turns.last()?.tool_calls.len();
+    let mut reads: usize = 0;
+    for call in turns
+        .iter()
+        .rev()
+        .flat_map(|turn| turn.tool_calls.iter().rev())
+    {
+        match call.name.as_str() {
+            "code_read" | "code_search" => reads += 1,
+            _ => break,
+        }
+    }
+    let previous = reads.saturating_sub(current);
+    [24, 48, 72].iter().any(|&limit| previous < limit && limit <= reads)
+        .then_some("Long read sequences can displace earlier pages. Reuse the evidence you already have. If ready, make the first focused change now. For any missing definition use code_search and read only the relevant lines. Save calls for tests and verification.")
 }
 
 #[cfg(test)]
@@ -151,6 +190,33 @@ mod tests {
                 .is_none()
         );
         assert!(repeated_invalid_compute(&[invalid(), attempt("code_read", false)]).is_none());
+        assert!(
+            repeated_invalid_compute(&[
+                invalid(),
+                attempt("code_read", true),
+                invalid(),
+                invalid(),
+                invalid()
+            ])
+            .unwrap()
+            .contains("strategy")
+        );
+        assert!(
+            repeated_invalid_compute(&[invalid(), attempt("code_compute", true), invalid()])
+                .is_none()
+        );
+        let mut history: Vec<_> = (0..23).map(|_| attempt("code_read", true)).collect();
+        assert!(read_pressure(&history).is_none());
+        let mut batch = attempt("code_search", true);
+        let mut next = attempt("code_read", true);
+        batch.tool_calls.append(&mut next.tool_calls);
+        batch.tool_results.append(&mut next.tool_results);
+        history.push(batch);
+        assert!(read_pressure(&history).is_some());
+        history.push(attempt("code_read", true));
+        assert!(read_pressure(&history).is_none());
+        history.push(attempt("code_change", true));
+        assert!(read_pressure(&history).is_none());
     }
 
     #[test]
