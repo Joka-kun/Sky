@@ -29,7 +29,7 @@ fn replace_text_in_content(
 }
 
 // When appending the next tool turn would exceed the context budget, replace
-// the body text of the oldest committed `code_read` tool messages with short
+// the body text of older committed `code_read` tool messages with short
 // stubs until the new exchange fits. Leaves system/user messages, mutations,
 // verification receipts, and any read page referenced by the current turn
 // intact. Never runs when the turn already fits, preserving prompt-cache
@@ -45,24 +45,42 @@ pub(super) fn compact_older_read_history(
     budget: usize,
     notices: &mut BudgetNotices,
 ) -> Option<usize> {
-    // At capacity, evicting a single old page on every request invalidates
-    // almost the entire cached prefix on every subsequent turn. On large
-    // read-heavy histories, amortize that cost over a few turns. The optional
-    // pass may only touch the older half of the eligible pages. A failed
-    // attempt stages no mutations and the hard limit still gets its own pass.
-    if budget >= 96_000
-        && let Some(len) = try_compact(
-            committed,
-            prepared,
-            protected_ids,
-            budget - (budget / 8).min(24_000),
-            notices,
-            true,
-        )
-    {
-        return Some(len);
+    // A small eviction at the front invalidates almost every cached token.
+    // On large histories first try to leave both the prefix and recent reads
+    // intact, including folded notices. Staging is atomic. If there is not
+    // enough space in the middle, fall back to oldest-first admission.
+    if budget >= 96_000 {
+        for (strategy, extra) in [
+            (Eviction::Middle, (budget / 5).min(40_000)),
+            (Eviction::OldestHalf, (budget / 8).min(24_000)),
+        ] {
+            if let Some(len) = try_compact(
+                committed,
+                prepared,
+                protected_ids,
+                budget - extra,
+                notices,
+                strategy,
+            ) {
+                return Some(len);
+            }
+        }
     }
-    try_compact(committed, prepared, protected_ids, budget, notices, false)
+    try_compact(
+        committed,
+        prepared,
+        protected_ids,
+        budget,
+        notices,
+        Eviction::Required,
+    )
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Eviction {
+    Middle,
+    OldestHalf,
+    Required,
 }
 
 fn try_compact(
@@ -71,7 +89,7 @@ fn try_compact(
     protected_ids: &HashSet<String>,
     budget: usize,
     notices: &mut BudgetNotices,
-    reserve: bool,
+    strategy: Eviction,
 ) -> Option<usize> {
     let base_len = {
         let cache = ensure_len_cache(committed, notices).ok()?;
@@ -86,7 +104,11 @@ fn try_compact(
     let mut cand_count = orig_count;
 
     // 1. Account for removing optional budget notices without mutating yet.
-    let mut removed_notices = notices.indices.clone();
+    let mut removed_notices = if strategy == Eviction::Middle {
+        Vec::new()
+    } else {
+        notices.indices.clone()
+    };
     removed_notices.sort_unstable();
     removed_notices.dedup();
     if !removed_notices.is_empty() {
@@ -145,14 +167,32 @@ fn try_compact(
 
     let ref_stub = format!("{COMPACTED_READ_PREFIX}(referenced page); re-read the required range.");
 
-    let mut candidates = cache.compactable_reads.as_slice();
-    if reserve {
-        if candidates.len() < 8 {
-            return None;
+    let candidates = &cache.compactable_reads;
+    let n = candidates.len();
+    let range = match strategy {
+        Eviction::Required => 0..n,
+        _ if n < 8 => return None,
+        Eviction::OldestHalf => 0..n / 2,
+        Eviction::Middle => {
+            // Bound the pinned part by both count and bytes. A single
+            // enormous first read must not starve the recent window.
+            let mut room = budget / 4;
+            let mut start = 0;
+            for entry in &candidates[..n / 4] {
+                let Some(left) = room.checked_sub(entry.old_content_esc_len) else {
+                    break;
+                };
+                room = left;
+                start += 1;
+            }
+            if start == 0 {
+                return None;
+            }
+            start..n - n.div_ceil(3)
         }
-        candidates = &candidates[..candidates.len() / 2];
-    }
-    for (pos, entry) in candidates.iter().enumerate() {
+    };
+    for pos in range {
+        let entry = &candidates[pos];
         if protected_ids.contains(&entry.call_id) {
             continue;
         }
@@ -255,7 +295,9 @@ fn try_compact(
                 cache_mut.shift_indices_after_removals(&removed_notices);
             }
 
-            notices.indices.clear();
+            if !removed_notices.is_empty() {
+                notices.indices.clear();
+            }
             crate::telemetry::emit(
                 "history_compacted",
                 &[

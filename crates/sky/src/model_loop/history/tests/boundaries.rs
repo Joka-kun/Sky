@@ -320,3 +320,59 @@ fn read_heavy_session_rewrites_the_prefix_less_often_under_the_same_budget() {
     eprintln!("prefix rewrites in 48 batches: {rewrites}, legacy: {legacy_rewrites}");
     assert!(rewrites > 0 && rewrites * 2 <= legacy_rewrites);
 }
+
+#[test]
+fn large_overflows_keep_early_reads_and_their_folded_notice_on_the_wire() {
+    const BUDGET: usize = 192_000;
+    let limits = Limits {
+        max_turns: 32,
+        max_tool_calls: 96,
+        max_context_bytes: BUDGET,
+    };
+    let mut history = initial_history();
+    let mut notices = BudgetNotices::default();
+    let wire = |history: &JsonValue, notices: &BudgetNotices| {
+        let mut view = history.clone();
+        crate::model_wire::fold_notices(&mut view, notices.indices());
+        crate::model_wire::render_in_place(&mut view);
+        view
+    };
+    let mut anchor = None;
+    let mut resets = 0;
+    for i in 0..48 {
+        let turn = make_read_batch_turn(i, 2, 45, 0);
+        let before = history.clone();
+        commit_validated_tool_turn(
+            &mut notices,
+            &mut history,
+            &turn,
+            &[],
+            BUDGET,
+            Deadline::Unlimited,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        if i == 1 {
+            append_budget_notice(&mut history, &limits, 6, 48, &mut notices);
+            assert_eq!(notices.indices().len(), 1);
+            anchor = Some(wire(&history, &notices));
+        }
+        if !history
+            .as_array()
+            .unwrap()
+            .starts_with(before.as_array().unwrap())
+        {
+            resets += 1;
+            let prefix = anchor.as_ref().unwrap().as_array().unwrap();
+            assert!(
+                wire(&history, &notices)
+                    .as_array()
+                    .unwrap()
+                    .starts_with(prefix),
+                "lost stable prefix at batch {i}"
+            );
+            assert_cache_matches_history(&notices, &history);
+        }
+    }
+    assert!(resets > 0);
+}
