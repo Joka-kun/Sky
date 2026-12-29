@@ -449,7 +449,7 @@ pub(super) fn compile_briefing_messages(
             "\nWhen the answer requires calculations over a JSON array, use code_compute on the original granted path before writing. ",
             "It reads the final JSON array in a .md or .txt brief directly, even beyond a truncated preview. ",
             "For flat objects use a SQLite SELECT over data. JSON null is SQL NULL, booleans are 0/1 and rowid is input order. ",
-            "For lists use integer formulas on data. Nested map rebinds x and i, so save outer values with let(name,x,body). ",
+            "For lists use integer formulas on data. map(list,expr) rebinds x and i. Use map(list,name,expr) to preserve them. ",
             "For dynamic programming use foldmap(rows,initial_vector,cell_expression) instead of enumerating subsets. ",
             "Each row x updates every index i simultaneously from previous vector acc. Include index zero when sizing the state. ",
             "For example foldmap(data,zeros(3),acc[i]+x[i]) sums three columns. range(n) is limited to 2048. ",

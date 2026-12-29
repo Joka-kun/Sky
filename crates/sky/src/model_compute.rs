@@ -59,6 +59,7 @@ const EMPTY_INDEX: &str = "The list is empty; it has no valid index.";
 const INDEX_PREFIX: &str = "List index must satisfy 0 <= index < ";
 const BINDING: &str = "let(name,value,body) needs a variable name other than x, i, acc or data.";
 
+const UNBOUND_IN_LOOP: &str = "Unbound variable in iteration. fold binds x (item), i (index) and acc. In foldmap, x is the row and i is the cell index. For a different name use let(name,x,body).";
 const MAP_BINDING: &str = "Use map(list,expr) with implicit x,i or map(list,name,expr) with a name other than x, i, acc or data.";
 const FLOOR: &str = "Formula division truncates toward zero. For nonnegative ratios use a/b directly. For mathematical floor of negative ratios adjust for a nonzero remainder.";
 const EMPTY_PATH: &str = "Omit path for standalone calculations. Otherwise supply the granted file path. Use fold and foldmap in formulas without SELECT or WITH.";
@@ -89,6 +90,7 @@ const MESSAGES: &[&str] = &[
     EMPTY_INDEX,
     BINDING,
     MAP_BINDING,
+    UNBOUND_IN_LOOP,
     FLOOR,
     EMPTY_PATH,
     packed::FORM,
@@ -593,7 +595,13 @@ impl Eval<'_, '_> {
                 "acc" => frame.acc.cloned().ok_or(TYPE.into()),
                 "i" => frame.i.map(|v| Value::Int(v as i128)).ok_or(TYPE.into()),
                 "data" => self.vars.get("data").cloned().ok_or(MISSING_DATA.into()),
-                key => self.vars.get(key).cloned().ok_or(TYPE.into()),
+                key => self.vars.get(key).cloned().ok_or_else(|| {
+                    if frame.x.is_some() {
+                        UNBOUND_IN_LOOP.into()
+                    } else {
+                        TYPE.into()
+                    }
+                }),
             },
             Expr::Index(v, k) => self.eval(*v, frame, d)?.index(&self.eval(*k, frame, d)?),
             Expr::Neg(v) => Ok(Value::Int(
@@ -1073,6 +1081,20 @@ mod tests {
             run("map(range(512),v,sum(range(512)))"),
             Err(CELL_LIMIT.into())
         );
+    }
+
+    #[test]
+    fn unbound_iteration_variables_get_a_fixed_hint_without_echoing_names() {
+        for expr in [
+            "fold(range(3),zeros(3),set(acc,row,acc[row]+1))",
+            "foldmap([[1,2]],zeros(2),acc[i]+private_label[i])",
+        ] {
+            assert_eq!(run(expr), Err(UNBOUND_IN_LOOP.into()));
+        }
+        let good = run("fold(range(3),zeros(3),let(row,x,set(acc,row,acc[row]+1)))").unwrap();
+        assert_eq!(json::stringify(&good), "[1,1,1]");
+        assert_eq!(trusted_hint(Some(UNBOUND_IN_LOOP)), Some(UNBOUND_IN_LOOP));
+        assert_eq!(trusted_hint(Some("Unbound variable private_label")), None);
     }
 
     #[test]
