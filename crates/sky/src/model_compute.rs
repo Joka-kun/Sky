@@ -41,6 +41,9 @@ const MAX_RESULT_ITEMS: usize = 128;
 const MAX_RESULT_BYTES: usize = 2048;
 const EXPR_SIZE: &str = "expr must contain 1 to 4096 UTF-8 bytes.";
 const LIST_SIZE: &str = "Lists, table rows and columns are limited to 2048 entries each.";
+const RANGE_BOUNDS: &str =
+    "range(start,stop) uses integer bounds 0 <= start <= stop <= 2048. The stop value is excluded.";
+const VECTOR_LIMIT: &str = "Calculation budget exceeded. foldmap already loops over i. Return one cell using i, row x and vector acc. To build a full vector once per row use fold instead.";
 const RANGE: &str = "range(n) requires an integer from 0 through 2048; it yields 0 through n-1.";
 const POW: &str = "pow(base,exponent) requires an integer exponent from 0 through 127.";
 const CARET: &str =
@@ -76,6 +79,9 @@ const MESSAGES: &[&str] = &[
     EXPR_SIZE,
     LIST_SIZE,
     RANGE,
+    RANGE_BOUNDS,
+    VECTOR_LIMIT,
+    sql::RECURSION,
     POW,
     CARET,
     SEPARATOR,
@@ -648,6 +654,21 @@ impl Eval<'_, '_> {
                     self.budget.cells(n)?;
                     Ok(list((0..n).map(|i| Value::Int(i as i128)).collect())?)
                 }
+                ("range", [start, stop]) => {
+                    let start = self
+                        .eval(*start, frame, d)?
+                        .int()
+                        .map_err(|_| RANGE_BOUNDS)?;
+                    let stop = self
+                        .eval(*stop, frame, d)?
+                        .int()
+                        .map_err(|_| RANGE_BOUNDS)?;
+                    if start < 0 || start > stop || stop > MAX_LIST as i128 {
+                        return Err(RANGE_BOUNDS.into());
+                    }
+                    self.budget.cells((stop - start) as usize)?;
+                    Ok(list((start..stop).map(Value::Int).collect())?)
+                }
                 ("pow", [base, exponent]) => {
                     let base = self.eval(*base, frame, d)?.int()?;
                     let n = self.eval(*exponent, frame, d)?.int().map_err(|_| POW)?;
@@ -728,7 +749,17 @@ impl Eval<'_, '_> {
                                 i: Some(i),
                                 acc: Some(&acc),
                             };
-                            next.push(self.eval(*body, &cell, d)?);
+                            let value = self.eval(*body, &cell, d).map_err(|err| {
+                                // A nested vector can be intentional. Only advise on a failed calculation.
+                                if matches!(err.as_ref(), OP_LIMIT | CELL_LIMIT)
+                                    && matches!(self.ast[*body], Expr::Call("map", _))
+                                {
+                                    VECTOR_LIMIT.into()
+                                } else {
+                                    err
+                                }
+                            })?;
+                            next.push(value);
                         }
                         acc = list(next)?;
                     }
@@ -1064,6 +1095,36 @@ mod tests {
         for expr in ["let(data,2,7)", "let(x,1,1)", "let(1,2,3)"] {
             assert_eq!(run(expr), Err(BINDING.into()));
         }
+    }
+
+    #[test]
+    fn bounded_ranges_exclude_stop_and_keep_the_same_cell_limits() {
+        assert_eq!(json::stringify(&run("range(1,4)").unwrap()), "[1,2,3]");
+        assert_eq!(json::stringify(&run("range(4,4)").unwrap()), "[]");
+        assert_eq!(run("sum(range(1,512))").unwrap().as_i64(), Some(130816));
+        assert_eq!(run("len(range(0,2048))").unwrap().as_i64(), Some(2048));
+        assert_eq!(run("map(range(128),range(1,1024))"), Err(CELL_LIMIT.into()));
+        for expr in ["range(1,0)", "range(-1,4)", "range(0,2049)", "range(0,[])"] {
+            assert_eq!(run(expr), Err(RANGE_BOUNDS.into()));
+        }
+        assert_eq!(trusted_hint(Some(RANGE_BOUNDS)), Some(RANGE_BOUNDS));
+    }
+
+    #[test]
+    fn vector_recurrence_advises_one_cell_only_on_nested_map_overflow() {
+        assert_eq!(
+            run("foldmap([1],zeros(512),map(range(512),k,k))"),
+            Err(VECTOR_LIMIT.into())
+        );
+        assert_eq!(
+            json::stringify(&run("foldmap([1],zeros(2),map([3],k,k+i))").unwrap()),
+            "[[3],[4]]"
+        );
+        assert_eq!(
+            run("foldmap([1],zeros(1),map([1],k,k/0))"),
+            Err(MATH.into())
+        );
+        assert_eq!(trusted_hint(Some(VECTOR_LIMIT)), Some(VECTOR_LIMIT));
     }
 
     #[test]
