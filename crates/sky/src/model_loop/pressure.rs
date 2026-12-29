@@ -106,7 +106,7 @@ pub(super) fn repeated_invalid_compute(turns: &[one_turn::Outcome]) -> Option<&'
             "Repeated invalid code_compute calls. Check its schema and the last error. Each call starts fresh. Try a single small expression with a granted input or use the existing evidence and move on. Reserve calls for editing and verification.",
         ),
         4 => Some(
-            "Change the calculation strategy. Use a minimal valid example before extending it. Formulas use map(list,expr) with implicit x,i and fold(list,init,expr) with implicit acc,x,i. SQL supports non-recursive CTEs. Pass path each time data is needed.",
+            "Change the calculation strategy. Use a minimal valid example before extending it. Use map(list,expr) with x,i or map(list,name,expr) to keep outer variables. fold(list,init,expr) binds acc,x,i. Keep formulas separate from SQL. Only non-recursive CTEs. Pass path each time data is needed.",
         ),
         _ => None,
     }
