@@ -18,6 +18,38 @@ pub const MAX_TASK_CHARS: usize = 1000;
 
 pub const MIN_RUN_DISK_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 
+pub fn validate_check_count(count: usize) -> Result<(), String> {
+    if !(1..=MAX_CHECKS).contains(&count) {
+        return Err(format!(
+            "Declare 1-{MAX_CHECKS} acceptance checks; received {count}."
+        ));
+    }
+    Ok(())
+}
+
+pub fn validate_writable_count(count: usize) -> Result<(), String> {
+    if !(1..=MAX_WRITABLE).contains(&count) {
+        return Err(format!(
+            "Declare 1-{MAX_WRITABLE} distinct writable paths across --write and --create; received {count}."
+        ));
+    }
+    Ok(())
+}
+
+pub fn check_error(index: usize, error: String) -> String {
+    format!("Invalid acceptance check {}: {error}", index + 1)
+}
+
+pub fn validate_scope_path(path: &str, option: &str) -> Result<(), String> {
+    validate_input(path, false).map_err(|error| format!("Invalid {option} path {path:?}: {error}"))
+}
+
+pub fn missing_write_path(path: &str) -> String {
+    format!(
+        "--write path {path:?} must already exist and be selected as an input; add it to the selected inputs or choose an existing selected file."
+    )
+}
+
 pub fn available_space(path: &Path) -> Result<u64, String> {
     #[cfg(unix)]
     {
@@ -93,9 +125,7 @@ impl TaskSpec<'_> {
                 crate::sealed::MAX_CONTEXT_BUDGET
             ));
         }
-        if commands.is_empty() || commands.len() > MAX_CHECKS {
-            return Err("Declare 1-16 acceptance checks".into());
-        }
+        validate_check_count(commands.len())?;
         if !(1..=120).contains(&timeout) {
             return Err("--check-timeout must be between 1 and 120 seconds".into());
         }
@@ -204,6 +234,26 @@ mod tests {
             assert_eq!(check.argv, run.argv);
             assert_eq!((check.timeout, run.timeout), (42, 42));
         }
+    }
+
+    #[test]
+    fn invalid_check_count_reports_received_count_and_allowed_range() {
+        let empty: Vec<Vec<String>> = Vec::new();
+        let error = TaskSpec {
+            files: &[],
+            writable: &[],
+            commands: &empty,
+            timeout: 10,
+            requirement: "Check",
+            requirement_source: "user",
+            goal: "Check",
+            context_bytes: 1024,
+        }
+        .build()
+        .err()
+        .expect("invalid check count should be rejected");
+        assert!(error.contains("1-16"));
+        assert!(error.contains("received 0"));
     }
 
     #[test]

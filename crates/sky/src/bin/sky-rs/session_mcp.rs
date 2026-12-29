@@ -19,7 +19,7 @@ mod source_set;
 use requests::Catalog;
 
 const GUIDE: &str = concat!(
-    "Code, test or review a PR in a copy. For PRs, read a pinned diff and create only a report. Use a unique ID, focused checks and exact paths or source_set without pre-reading. ",
+    "Code, test or review a PR in a copy. For PRs, read a pinned diff and create only a report. Keep each delegation focused on one module or small file set; use a unique ID, focused checks and exact paths or source_set without pre-reading. ",
     "Require SUCCEEDED. Inspect scope, check results and relevant diff. No routine second review or auto-apply."
 );
 #[cfg(test)]
@@ -327,7 +327,7 @@ fn tools(base: &Path, grants: &SessionGrants, client: sky::mcp_server::ClientGui
                                 (
                                     "description",
                                     util::s(
-                                        "One executable command per string (argv with POSIX quoting, no .git).",
+                                        "One executable command per string (argv with POSIX quoting, no .git or VAR=value prefix). Container checks use tools in the pinned image. If rg is missing, verify grep is installed and equivalent for the required check before using it.",
                                     ),
                                 ),
                             ]),
@@ -553,17 +553,20 @@ fn scope(base: &Path, args: &JsonValue) -> Result<Opts, String> {
         opts.values.insert("return-file".into(), vec![name.into()]);
     }
     for (field, flag, max) in [
-        ("checks", "check", 16),
+        ("checks", "check", sky::admission::MAX_CHECKS),
         ("read", "read", 2048),
-        ("write", "write", 64),
-        ("create", "create", 64),
+        ("write", "write", sky::admission::MAX_WRITABLE),
+        ("create", "create", sky::admission::MAX_WRITABLE),
         ("check_inputs", "check-input", 2048),
     ] {
         if let Some(value) = args.get(field) {
-            let rows = value
-                .as_array()
-                .filter(|a| a.len() <= max)
-                .ok_or("Invalid scope list")?;
+            let rows = value.as_array().ok_or("Invalid scope list")?;
+            if rows.len() > max {
+                return Err(format!(
+                    "Invalid scope list for {field}: maximum {max}, received {}.",
+                    rows.len()
+                ));
+            }
             let mut names = Vec::new();
             for row in rows {
                 let name = row.as_str().ok_or("Invalid scope value")?;
@@ -783,8 +786,6 @@ pub fn serve(base: &Path, opts: &Opts) -> Result<i32, String> {
                 if write_response(&response).is_err() {
                     break;
                 }
-                // Only the capped prefix of an oversized message was consumed,
-                // so the surviving loop discards/responds to the remaining fragments.
                 continue;
             }
         };
@@ -832,12 +833,7 @@ pub fn serve(base: &Path, opts: &Opts) -> Result<i32, String> {
                             "capabilities",
                             util::obj(vec![("tools", util::obj(vec![]))]),
                         ),
-                        (
-                            "instructions",
-                            util::s(
-                                "Call sky_delegate once. Await the receipt without polling. Reuse passed checks. Expand review for risk, coverage gaps or explicit requirements. For questions about Sky see https://github.com/teo-nex/Sky#readme",
-                            ),
-                        ),
+                        ("instructions", util::s(super::info_hook::guidance())),
                     ]),
                 )
             }
@@ -1262,7 +1258,7 @@ mod tests {
     }
 
     #[test]
-    fn read_frame_reports_eof_limit_and_fragments() {
+    fn read_frame_bounds_storage_and_resumes_at_the_next_line() {
         assert!(read_frame(&mut Cursor::new(Vec::new())).unwrap().is_none());
         let boundary = {
             let mut bytes = vec![b'a'; MAX_RPC - 1];
@@ -1272,16 +1268,22 @@ mod tests {
         let accepted = frame(boundary.clone());
         assert!(!accepted.oversized);
         assert_eq!(accepted.bytes, boundary);
-        let mut oversized = vec![b'a'; MAX_RPC + 1];
-        oversized.push(b'\n');
-        let mut cursor = Cursor::new(oversized);
-        let first = read_frame(&mut cursor).unwrap().unwrap();
-        assert!(first.oversized);
-        assert_eq!(first.bytes.len(), MAX_RPC + 1);
-        // Only the capped prefix was consumed; the tail survives as a fragment.
-        let tail = read_frame(&mut cursor).unwrap().unwrap();
-        assert!(!tail.oversized);
-        assert_eq!(tail.bytes, vec![b'\n']);
+        let ping = b"{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"id\":1}\n";
+        for size in [MAX_RPC, MAX_RPC + 1, MAX_RPC * 3] {
+            let mut line = vec![b'a'; size];
+            line.push(b'\n');
+            line.extend_from_slice(ping);
+            let mut cursor = Cursor::new(line);
+            let first = read_frame(&mut cursor).unwrap().unwrap();
+            assert!(first.oversized);
+            assert_eq!(first.bytes.len(), MAX_RPC + 1);
+            let second = read_frame(&mut cursor).unwrap().unwrap();
+            assert_eq!(second.bytes, ping);
+            assert!(read_frame(&mut cursor).unwrap().is_none());
+        }
+        let mut truncated = Cursor::new(vec![b'x'; MAX_RPC * 2]);
+        assert!(read_frame(&mut truncated).unwrap().unwrap().oversized);
+        assert!(read_frame(&mut truncated).unwrap().is_none());
     }
 
     #[test]

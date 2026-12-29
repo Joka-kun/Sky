@@ -18,7 +18,7 @@ def cli(binary, profile, *args, ok=True):
     env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "WINDIR") if k in os.environ}
     env["SKY_TELEMETRY"] = "off"
     env.update(CODEX_HOME=str(profile), HOME=str(profile.parent), USERPROFILE=str(profile.parent))
-    result = subprocess.run([binary, *args], env=env, capture_output=True, text=True, timeout=60)
+    result = subprocess.run([binary, *args], env=env, capture_output=True, encoding="utf-8", timeout=60)
     if ok:
         assert result.returncode == 0, (args, result.stderr)
         return json.loads(result.stdout)
@@ -26,9 +26,11 @@ def cli(binary, profile, *args, ok=True):
     return result.stderr
 
 
-def submit(binary, profile, prompt="Как Sky проверяет PR?", raw=None):
+def submit(binary, profile, prompt="Как Sky проверяет PR?", raw=None, mode=None):
     env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "WINDIR") if k in os.environ}
     env.update(CODEX_HOME=str(profile), HOME=str(profile.parent), USERPROFILE=str(profile.parent))
+    if mode is not None:
+        env["SKY_DELEGATION"] = mode
     if raw is None:
         raw = json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": prompt}).encode()
     result = subprocess.run([binary, "sky-info-hook"], env=env, input=raw,
@@ -135,6 +137,7 @@ def start_registered(entry, profile, terminal_tools):
     assert descriptions, responses
     if "sky_delegate" in terminal_tools:
         assert "https://github.com/teo-nex/Sky" in instructions and "without polling" in instructions
+        assert "Sky Auto" in instructions and "each new step" in instructions and "architecture" in instructions
         assert "relevant diff" in descriptions["sky_delegate"]
         assert "review a PR" in descriptions["sky_delegate"] and "pinned diff" in descriptions["sky_delegate"]
         assert "original ID" in descriptions["sky_result"]
@@ -229,10 +232,22 @@ with tempfile.TemporaryDirectory() as tmp:
     assert result["info_skill"]["status"] == "installed"
     assert Path(result["info_skill"]["path"]).samefile(skill)
     assert skill.read_bytes() == SOURCE.read_bytes()
+    extras = result["info_skill"]["additional"]
+    assert {Path(row["path"]).parent.name for row in extras} == {"sky", "sky-review", "sky-doctor", "sky-cost"}
+    for row in extras:
+        path = Path(row["path"])
+        assert row["status"] == "installed"
+        # Windows receipts may use the extended-length prefix. Compare
+        # identity against the expected profile before verifying its bytes.
+        relative = Path("skills") / path.parent.name / "SKILL.md"
+        assert path.samefile(profile / relative)
+        assert path.read_bytes() == (base / relative).read_bytes()
+    edited_extra = Path(extras[1]["path"])
+    edited_extra.write_bytes(b"custom review skill")
     original_skill_time = skill.stat().st_mtime_ns
     before = target.read_bytes()
     doc = tomllib.loads(before.decode())
-    for name in ("DO_NOT_TRACK", "SKY_TELEMETRY", "SKY_PREFIX_READ"):
+    for name in ("DO_NOT_TRACK", "SKY_TELEMETRY", "SKY_PREFIX_READ", "SKY_DELEGATION"):
         assert doc["mcp_servers"]["sky"]["env_vars"].count(name) == 1
         assert result["mcp"]["env_vars"].count(name) == 1
     assert doc["projects"] == {p: {"trust_level": "trusted"} for p in ("/a", "/b")}
@@ -241,16 +256,42 @@ with tempfile.TemporaryDirectory() as tmp:
     installed = base / "bin" / ("sky-rs.exe" if os.name == "nt" else "sky-rs")
     hook = profile / "hooks.json"
     hooks = hook.read_bytes()
+    if os.name == "nt":
+        group, = json.loads(hooks)["hooks"]["UserPromptSubmit"]
+        command = group["hooks"][0]["command"]
+        assert command == f'"{installed}" sky-info-hook'
+        old_command = '"' + "\\\\?\\" + command[1:]
+        legacy = hooks.replace(json.dumps(command).encode(), json.dumps(old_command).encode())
+        assert legacy != hooks
+        hook.write_bytes(legacy)
+        assert cli(outer, profile, *register)["info_hook"]["status"] == "registered"
+        assert hook.read_bytes() == hooks
+        event = json.dumps({"hook_event_name":"UserPromptSubmit","prompt":"continue"}).encode()
+        with_spaces = subprocess.run(command, shell=True, input=event, check=True, capture_output=True,
+                                     env=dict(os.environ, CODEX_HOME=str(profile), SKY_TELEMETRY="off"), timeout=10)
+        assert json.loads(with_spaces.stdout)["hookSpecificOutput"]["additionalContext"].startswith("Sky Auto")
     assert result["info_hook"]["status"] == "registered" and result["info_hook"]["trust"] == "unchanged"
     assert "hooks" not in doc
     body = guide.split("\n---\n", 1)[1].strip()
-    assert json.loads(submit(installed, profile, "Sky user-prompt-marker")) == {
-        "hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "Sky (sky-info skill)\n" + body}}
+    assert result["info_hook"]["mode"] == "auto"
+    def context(prompt, mode=None):
+        output = json.loads(submit(installed, profile, prompt, mode=mode))["hookSpecificOutput"]
+        assert output["hookEventName"] == "UserPromptSubmit"
+        return output["additionalContext"]
+    auto = context("продолжи")
+    assert auto.startswith("Sky Auto") and len(auto) < 400
+    assert context("Sky user-prompt-marker") == auto + "\nSky (sky-info skill)\n" + body
+    for text in ("Review this PR", "fix CANARY", "исправь опечатку на сайте", "разберись",
+                 "запускай тесты", "blue sky", "design a 3D logo", "Skype"):
+        assert context(text) == auto
+    assert context("Продолжи", "ask").startswith("Sky Ask")
+    for mode in ("manual", "bad-mode"):
+        assert context("Продолжи", mode).startswith("Sky Manual")
     for raw in (b"", b"{", b'{"hook_event_name":"Stop","prompt":"Sky"}',
                 b'{"hook_event_name":"UserPromptSubmit","prompt":42}',
                 b'{"hook_event_name":"UserPromptSubmit","prompt":"Sky"}' + b" " * 1048576):
         assert not submit(installed, profile, raw=raw)
-    for prompt in ("Review this PR", "$sky-info Sky", "Skype", "запускай тесты", "blue sky"):
+    for prompt in ("  ", "$sky-info Sky", "$sky", "$sky-review", "$sky-cost", "$sky-doctor", "работай без Ская", "No Sky"):
         assert not submit(installed, profile, prompt)
     off = b'\n[[skills.config]]\nname = "sky-info"\nenabled = false\n'
     by_path = f'\n[[skills.config]]\npath = {json.dumps(str(skill))}\nenabled = '.encode()
@@ -259,6 +300,18 @@ with tempfile.TemporaryDirectory() as tmp:
         assert not submit(installed, profile)
     target.write_bytes(before + off + by_path + b'true\n')
     assert submit(installed, profile)
+    target.write_bytes(before)
+    # A launcher can opt in only for this exact prefix and absolute command.
+    def wrapped(launcher, pin, install_path):
+        target.write_text("[mcp_servers.sky]\ncommand = " + json.dumps(str(launcher)) +
+                          "\nargs = " + json.dumps([*session["args"][:-1], str(install_path)]) +
+                          "\nenv = { SKY_HOOK_LAUNCHER = " + json.dumps(str(pin)) + " }\n")
+        return submit(installed, profile, "продолжи")
+    launcher = root / "operator-launcher"
+    assert not wrapped(launcher, "different", session["args"][-1])
+    assert not wrapped(launcher, launcher, root / "other-install")
+    assert not wrapped("relative", "relative", session["args"][-1])
+    assert wrapped(launcher, launcher, session["args"][-1])
     target.write_bytes(before)
     recover_hooks = hook_profiles(root, outer, register)
     assert result["mcp"] == session and os.path.samefile(session["command"], installed)
@@ -338,7 +391,7 @@ with tempfile.TemporaryDirectory() as tmp:
         if index == 1:
             # Simulate the legacy installer, then upgrade and restore its boolean on uninstall.
             record = next(f for f in (base / "codex-registrations").glob("*.json")
-                          if Path(json.loads(f.read_text())["path"]) == config.resolve())
+                          if Path(json.loads(f.read_text())["path"]).samefile(config))
             data = json.loads(record.read_text())
             data["wait_origin"] = "bool"
             record.write_text(json.dumps(data))
@@ -404,6 +457,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert tomllib.loads(edited_config.read_text())["features"]["code_mode"]["default_exec_yield_time_ms"] == 25000
     assert not base.exists() and inline.read_text() == replacement
     assert not skill.exists()
+    assert edited_extra.read_bytes() == b"custom review skill"
+    assert all(not Path(row["path"]).exists() for row in extras if Path(row["path"]) != edited_extra)
     assert not hook.exists()
     for path, content in recover_hooks:
         assert path.read_bytes() == content, path

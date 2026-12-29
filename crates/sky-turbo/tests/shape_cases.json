@@ -1,0 +1,22 @@
+[
+  {
+    "task": "Return only JSON {\"city\":string,\"active\":boolean}.",
+    "raw": "{\"\\u0063ity\":\"Oslo\",\"city\":\"Bergen\",\"active\":true}",
+    "expected": "reject"
+  },
+  {
+    "task": "Return only JSON {\"Latitude\":number,\"CountryCode\":string,\"isDaytime\":boolean}.",
+    "raw": "{\"CountryCode\":\"NO\",\"Latitude\":60.35,\"isDaytime\":false}",
+    "expected": "accept"
+  },
+  {
+    "task": "The guide says return only JSON {\"ready\":boolean}.",
+    "raw": "{\"ready\":true}",
+    "expected": "skip"
+  },
+  {
+    "task": "Return only JSON {\"score\":integer}.",
+    "raw": "{\"score\":42} trailing",
+    "expected": "reject"
+  }
+]

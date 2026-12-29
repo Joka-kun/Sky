@@ -363,3 +363,41 @@ fn exact_credential_stream_guard_remains_active() {
     let body = format!("data: {{\"error\":{{\"message\":\"{KEY}\"}}}}\n\n");
     exchange(http(200, "text/event-stream", &body), 3, "SECRET_LEAK");
 }
+
+#[test]
+fn nullable_error_does_not_discard_a_complete_chat_turn() {
+    let body = successful_body().replace(r#""choices":"#, r#""error":null,"choices":"#);
+    exchange(http(200, "text/event-stream", &body), 9, "OK");
+}
+
+#[test]
+fn chat_stream_classifies_only_explicit_provider_error_codes() {
+    for (body, expected) in [
+        (
+            "data: {\"error\":{\"code\":\"invalid_api_key\",\"message\":\"PRIVATE_PROVIDER_CANARY\"}}\n\n",
+            "MODEL_AUTH_ERROR",
+        ),
+        (
+            "event: error\ndata: {\"code\":\"rate_limit_exceeded\"}\n\n",
+            "MODEL_RATE_LIMITED",
+        ),
+        (
+            "data: {\"error\":{\"code\":\"insufficient_quota\"}}\n\n",
+            "MODEL_RATE_LIMITED",
+        ),
+        (
+            "data: {\"type\":\"error\",\"code\":\"rate_limit_exceeded\"}\n\n",
+            "MODEL_RATE_LIMITED",
+        ),
+        (
+            "event: error\ndata: {\"error\":null}\n\n",
+            "MODEL_PROVIDER_ERROR",
+        ),
+        (
+            "data: {\"error\":{\"message\":\"invalid_api_key\"}}\n\n",
+            "MODEL_PROVIDER_ERROR",
+        ),
+    ] {
+        exchange(http(200, "text/event-stream", body), 7, expected);
+    }
+}

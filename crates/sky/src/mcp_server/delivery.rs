@@ -38,6 +38,11 @@ pub(super) fn checked_delivery<'a>(
     }
     let mut failure = vec![
         ("ok".into(), JsonValue::Bool(false)),
+        ("status".into(), JsonValue::String("FAILED".into())),
+        (
+            "error_code".into(),
+            JsonValue::String("CANDIDATE_INVALIDATED".into()),
+        ),
         (
             "error".into(),
             JsonValue::String(
@@ -46,7 +51,16 @@ pub(super) fn checked_delivery<'a>(
         ),
     ];
     if let Some(result) = record.get("result") {
-        for key in ["usage", "run_id", "worker_telemetry", "external_agent"] {
+        // Retain the identity of the worker that spent the recorded usage,
+        // but never carry the previous success or its artifact into a failure.
+        for key in [
+            "usage",
+            "run_id",
+            "model",
+            "model_source",
+            "worker_telemetry",
+            "external_agent",
+        ] {
             if let Some(value) = result.get(key) {
                 failure.push((key.into(), value.clone()));
             }
@@ -161,6 +175,24 @@ pub fn append_failure_summary(fields: &mut Vec<(String, JsonValue)>, details: &J
         })
     {
         fields.push(("handoff_text".into(), JsonValue::String(text.into())));
+    }
+    // Status replies omit the worker telemetry object. Expose only the
+    // validated numeric status, never provider text or arbitrary diagnostics.
+    if matches!(
+        details.get("error_code").and_then(JsonValue::as_str),
+        Some(
+            "MODEL_AUTH_ERROR"
+                | "MODEL_RATE_LIMITED"
+                | "MODEL_PROVIDER_UNAVAILABLE"
+                | "MODEL_HTTP_ERROR"
+        )
+    ) && let Some(status @ 400..=599) = details
+        .get("worker_telemetry")
+        .and_then(|v| v.get("diagnostic"))
+        .and_then(|v| v.get("http_status"))
+        .and_then(JsonValue::as_u64)
+    {
+        fields.push(("http_status".into(), JsonValue::Number(status.to_string())));
     }
     for key in ["check_id", "executable"] {
         if let Some(value) = details.get(key).and_then(JsonValue::as_str) {

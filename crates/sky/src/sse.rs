@@ -124,7 +124,7 @@ impl Decoder {
                 .iter()
                 .position(|&b| b == b'\n' || b == b'\r')
                 .unwrap_or(window.len());
-            if end > self.line_limit - self.line_buf.len() {
+            if self.line_buf.len() + end > self.line_limit {
                 self.poisoned = true;
                 return Err("LINE_LIMIT_EXCEEDED".into());
             }
@@ -319,6 +319,20 @@ mod tests {
         let evs = decoder.push(b"event: ping\n\n").unwrap();
         assert!(evs.is_empty());
         assert!(decoder.finish().is_ok());
+    }
+
+    #[test]
+    fn partial_bom_respects_small_line_limits() {
+        for limit in 0..=1 {
+            let mut decoder = Decoder::with_limits(limit, 16);
+            decoder.push(b"\xef\xbb").unwrap();
+            assert_eq!(decoder.push(b"X\n").unwrap_err(), "LINE_LIMIT_EXCEEDED");
+            assert_eq!(decoder.finish().unwrap_err(), "DECODER_POISONED");
+            let mut valid = Decoder::with_limits(limit, 16);
+            valid.push(b"\xef\xbb").unwrap();
+            valid.push(b"\xbf\n").unwrap();
+            valid.finish().unwrap();
+        }
     }
 
     #[test]

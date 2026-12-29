@@ -96,3 +96,39 @@ fn runtime_notices_keep_the_wire_prefix_and_never_reclassify_user_text() {
         original.as_array().unwrap().last()
     );
 }
+
+#[test]
+fn nearly_spent_tool_budget_warns_once_and_only_after_fitting() {
+    let limits = Limits {
+        max_turns: 32,
+        max_tool_calls: 96,
+        max_context_bytes: 4096,
+    };
+    let mut history = initial_history();
+    let mut notices = BudgetNotices::default();
+    append_budget_notice(&mut history, &limits, 19, 78, &mut notices);
+    assert_eq!(notices.stage, 2);
+    let first = history.clone();
+    let tight = Limits {
+        max_context_bytes: 16,
+        ..limits
+    };
+    append_budget_notice(&mut history, &tight, 20, 88, &mut notices);
+    assert_eq!(notices.stage, 2);
+    assert_eq!(history, first);
+    append_budget_notice(&mut history, &limits, 21, 89, &mut notices);
+    assert_eq!(notices.stage, 3);
+    let note = history
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .get("content")
+        .unwrap()
+        .as_str()
+        .unwrap();
+    assert!(note.contains("7 tool calls") && note.contains("rejected in full"));
+    let snapshot = history.clone();
+    append_budget_notice(&mut history, &limits, 22, 90, &mut notices);
+    assert_eq!(history, snapshot);
+}

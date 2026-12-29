@@ -61,6 +61,11 @@ pub fn parse(args: &J) -> Result<Batch<'_>, &'static str> {
     }
     // A batch carries the replacement text inside each entry. Older callers omit
     // the outer new field; the model-facing schema uses null for that case.
+    // Some tool clients also serialize the unused outer "old" as null.
+    // Keep rejecting actual outer patterns and validate every edit below.
+    if args.get("old") == Some(&J::Null) {
+        keys.push("old");
+    }
     if args.get("new") == Some(&J::Null) {
         keys.push("new");
     }

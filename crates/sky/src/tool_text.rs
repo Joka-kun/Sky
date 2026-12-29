@@ -15,6 +15,7 @@ pub const INPUT_TOO_LARGE: &str = "INPUT_TOO_LARGE";
 pub const INVALID_RANGE: &str = "INVALID_RANGE";
 pub const INVALID_QUERY: &str = "INVALID_QUERY";
 pub const INVALID_PATH: &str = "INVALID_PATH";
+pub(crate) const CURSOR_RANGE_MESSAGE: &str = "To continue, send only path and the previous next value as cursor. For a new line range, omit cursor and use start or end.";
 pub(crate) const STALE_CURSOR_MESSAGE: &str = "Read cursor does not match the current file. Copy path and cursor exactly from the prior read and its next value; if the file changed, read again without cursor. No file content was returned.";
 pub(crate) const DENIED_READ_MESSAGE: &str = "This path is not admitted by the task contract, so no file content was returned. Use code_search on an admitted directory or consult the provided file list; do not guess paths.";
 

@@ -331,7 +331,21 @@ fn submitted_job_with_nested_input_survives_eof_after_ack() {
         submitted.get("state").and_then(JsonValue::as_str),
         Some("RUNNING")
     );
-    // The provider cannot reply until after the client disconnects.
+    // Closing stdin only queues EOF. Wait for the first server to release
+    // its exclusive policy lock before starting another one. Keep the
+    // provider blocked meanwhile to prove the worker really detaches.
+    let started = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert!(status.success(), "submit server exited with {status}");
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "submit server did not exit while the worker awaited the provider"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
     let model = thread::spawn(move || {
         for turn in 0..2 {
             answer_turn(listener.accept().unwrap().0, turn);
@@ -354,7 +368,6 @@ fn submitted_job_with_nested_input_survives_eof_after_ack() {
             _ => panic!("unexpected terminal status: {status:?}"),
         }
     }
-    assert!(child.wait().unwrap().success());
     model.join().unwrap();
 }
 
@@ -625,6 +638,35 @@ fn registered_worker_verifies_a_candidate_and_rejects_changed_pins() {
         reply.get("evidence_directory")
     );
     assert!(failed.get("verified_artifact").is_none() && failed.get("final").is_none());
+    let status = parsed_receipt(fixed_call(entry, "sky_status", r#"{"request_id":"first"}"#));
+    let result = parsed_receipt(fixed_call(entry, "sky_result", r#"{"request_id":"first"}"#));
+    for invalid in [
+        &failed,
+        &status,
+        &result,
+        result.get("final").unwrap().get("result").unwrap(),
+    ] {
+        assert_eq!(
+            invalid.get("status").and_then(JsonValue::as_str),
+            Some("FAILED")
+        );
+        assert_eq!(
+            invalid.get("error_code").and_then(JsonValue::as_str),
+            Some("CANDIDATE_INVALIDATED")
+        );
+        for key in ["model", "model_source"] {
+            assert_eq!(invalid.get(key), Some(reply.get(key).unwrap()));
+        }
+        for key in [
+            "candidate",
+            "checks",
+            "verified_artifact",
+            "candidate_revision",
+        ] {
+            assert!(invalid.get(key).is_none());
+        }
+    }
+    assert_eq!(failed.get("usage"), reply.get("usage"));
 
     assert_eq!(
         fs::read(candidate.join("build/rules.md")).unwrap(),
@@ -809,6 +851,68 @@ fn max_changed_files_rejects_a_second_created_file() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
+fn go_lexer_survives_session_copy_and_real_check() {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = Project(
+        std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("sky-go-{nonce}-{}", std::process::id())),
+    );
+    let project = root.0.join("project");
+    let base = root.0.join("install");
+    fs::create_dir_all(project.join("token")).unwrap();
+    fs::write(project.join("token/token.go"), "package token\n").unwrap();
+    fs::write(project.join("token/data.json"), "unselected").unwrap();
+    install(&base);
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    cli(
+        &base,
+        "setup",
+        &[
+            "--model",
+            "fixture",
+            "--base-url",
+            &url,
+            "--engine",
+            "native",
+        ],
+    );
+    let model = thread::spawn(move || {
+        for turn in 0..2 {
+            answer_turn(listener.accept().unwrap().0, turn);
+        }
+    });
+    let mut client = SessionClient::open(&base);
+    let project_json = json::stringify(&JsonValue::String(project.to_str().unwrap().into()));
+    let request = format!(
+        r#"{{"name":"sky_delegate","arguments":{{"request_id":"lexer","task":"Create answer.md containing OK","project":{project_json},"read":["token/token.go"],"create":["answer.md"],"checks":["python3 -I -c \"from pathlib import Path; assert Path('token/token.go').read_text().strip() == 'package token' and not Path('token/data.json').exists() and Path('answer.md').read_text() == 'OK'\""]}}}}"#,
+    );
+    let rejected = client.rpc(
+        2,
+        "tools/call",
+        &request
+            .replace("token/token.go", "token/data.json")
+            .replace("\"lexer\"", "\"unrelated\""),
+    );
+    assert!(json::stringify(&rejected).contains("forbidden secret/config/credential"));
+    let result = client.rpc(3, "tools/call", &request);
+    let receipt = parsed_receipt((result.clone(), json::stringify(&result)));
+    assert_eq!(
+        receipt.get("state").and_then(JsonValue::as_str),
+        Some("SUCCEEDED"),
+        "{receipt:?}"
+    );
+    client.close();
+    model.join().unwrap();
+}
+
+#[test]
 fn session_source_set_reserves_exact_paths_and_never_rescans_on_replay() {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -961,6 +1065,83 @@ fn session_source_set_reserves_exact_paths_and_never_rescans_on_replay() {
         wide_policy.get("max_changed_files"),
         Some(&json::parse("1").unwrap())
     );
+}
+
+#[test]
+fn session_reports_invalid_inputs_before_starting_a_worker() {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = Project(
+        std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("sky-diagnostics-{nonce}-{}", std::process::id())),
+    );
+    let project = root.0.join("project");
+    let base = root.0.join("install");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join("input.md"), "original").unwrap();
+    install(&base);
+    cli(&base, "setup", &["--model", "fixture", "--engine", "host"]);
+    // Session registration requires an isolated engine. Invalid inputs must
+    // be rejected before either the engine or a provider would be needed.
+    fs::write(base.join("runtime/engine.json"), r#"{"engine":"docker"}"#).unwrap();
+    let project_json = json::stringify(&JsonValue::String(project.to_str().unwrap().into()));
+    let mut client = SessionClient::open(&base);
+    let too_many = format!("[{}]", [r#""cargo test""#; 17].join(","));
+    for (index, (scope, checks, expected)) in [
+        (
+            r#""write":["input.md"]"#,
+            r#"["cargo test","python3 'oops"]"#,
+            "Invalid acceptance check 2:",
+        ),
+        (
+            r#""write":["../outside.md"]"#,
+            r#"["cargo test"]"#,
+            r#"Invalid --write path "../outside.md""#,
+        ),
+        (
+            r#""create":["../outside.md"]"#,
+            r#"["cargo test"]"#,
+            r#"Invalid --create path "../outside.md""#,
+        ),
+        (
+            r#""write":["absent.md"]"#,
+            r#"["cargo test"]"#,
+            r#"--write path "absent.md""#,
+        ),
+        (r#""write":["input.md"]"#, "[]", "received 0"),
+        (r#""write":["input.md"]"#, too_many.as_str(), "received 17"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let call = format!(
+            r#"{{"name":"sky_delegate","arguments":{{"project":{project_json},"request_id":"invalid-{index}","task":"Edit document","read":["input.md"],{scope},"checks":{checks}}}}}"#
+        );
+        let reply = client.rpc(index as u64 + 2, "tools/call", &call);
+        assert_eq!(
+            reply.get("isError").and_then(JsonValue::as_bool),
+            Some(true)
+        );
+        let message = reply.get("content").unwrap().as_array().unwrap()[0]
+            .get("text")
+            .unwrap()
+            .as_str()
+            .unwrap();
+        assert!(message.contains(expected), "{message}");
+    }
+    client.close();
+    assert_eq!(
+        fs::read_to_string(project.join("input.md")).unwrap(),
+        "original"
+    );
+    // The request catalog may keep locks. No worker run should exist.
+    for entry in fs::read_dir(base.join("runs")).unwrap() {
+        assert_eq!(entry.unwrap().file_name(), "session-requests");
+    }
 }
 
 #[test]

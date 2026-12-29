@@ -1,0 +1,49 @@
+name: Test optional Sky Turbo
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, ubuntu-24.04, windows-2025]
+    defaults:
+      run:
+        working-directory: crates/sky-turbo
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build optional binary separately from Classic
+        run: cargo build --locked --release
+      - name: Check formatting and lint
+        if: runner.os == 'macOS'
+        run: |
+          cargo fmt -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+      - name: Exercise the worker and MCP with local fixtures
+        if: runner.os == 'macOS'
+        run: |
+          cargo test --locked
+          python3 -B tests/test_assignment_preview.py
+          for test in mcp_cli cancel_mcp queued_mcp progress_mcp; do
+            python3 -B "tests/$test.py" target/release/sky-turbo
+          done
+      - name: Test Windows without a provider or container
+        if: runner.os == 'Windows'
+        run: |
+          cargo test --locked windows_offline
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B tests/mcp_cli.py target/release/sky-turbo.exe --windows-offline
+      - name: Check the Linux executable and JSON rules
+        if: runner.os == 'Linux'
+        run: |
+          target/release/sky-turbo --version
+          cargo test --locked output_shape::

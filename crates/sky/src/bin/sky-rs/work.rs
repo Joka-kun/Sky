@@ -6,6 +6,9 @@ use super::{Opts, runner, selection, unique_id, util};
 use std::path::{Path, PathBuf};
 
 fn workspace_path(requested: &Path) -> Result<PathBuf, String> {
+    if requested == Path::new(".") {
+        return std::env::current_dir().map_err(|e| e.to_string());
+    }
     let parent = requested
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -83,7 +86,7 @@ pub fn run(base: &Path, opts: &Opts) -> Result<i32, String> {
     runner::run(&base, &run).map(|(_, code)| code)
 }
 
-fn input_names(project: &Path) -> Result<Vec<String>, String> {
+pub(super) fn input_names(project: &Path) -> Result<Vec<String>, String> {
     let inputs = project.join("Inputs");
     util::reject_symlink_components(&inputs)?;
     let mut names = Vec::new();
@@ -97,6 +100,15 @@ fn input_names(project: &Path) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn current_directory_is_a_valid_workspace_path() {
+        let cwd = std::env::current_dir().unwrap();
+        for name in [".", "./", "./."] {
+            assert_eq!(workspace_path(Path::new(name)).unwrap(), cwd);
+        }
+        assert!(workspace_path(Path::new("")).is_err());
+    }
 
     #[test]
     fn bare_and_dot_relative_workspaces_resolve_identically() {

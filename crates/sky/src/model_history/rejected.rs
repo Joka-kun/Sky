@@ -27,7 +27,32 @@ fn is_missing_replacement_correction(arguments: &JsonValue, result: &JsonValue) 
         == Some(crate::session_change::MISSING_REPLACEMENT_MESSAGE)
 }
 
-// A rejected write/compute/edit call stays in history so the model can correct it.
+// A mixed range and cursor is still rejected at dispatch. Keep its failure
+// in history only if both parts are valid separately and match our hint.
+fn cursor_range_rejection(arguments: &JsonValue, result: &JsonValue, max_bytes: usize) -> bool {
+    if result.get("message").and_then(JsonValue::as_str)
+        != Some(crate::tool_text::CURSOR_RANGE_MESSAGE)
+        || (arguments.get("start").is_none() && arguments.get("end").is_none())
+        || !arguments
+            .get("cursor")
+            .and_then(JsonValue::as_str)
+            .is_some_and(|s| crate::tool_text::ReadCursor::parse(s).is_ok())
+    {
+        return false;
+    }
+    let JsonValue::Object(mut range) = arguments.clone() else {
+        return false;
+    };
+    range.retain(|(k, _)| k != "cursor");
+    super::validate_resume_arguments(
+        "code_read",
+        &crate::json::stringify(&JsonValue::Object(range)),
+        max_bytes,
+    )
+    .is_ok()
+}
+
+// A rejected call stays in history so the model can correct it.
 pub(super) fn rejected_call_kept(
     fn_name: &str,
     fn_args: &str,
@@ -37,7 +62,7 @@ pub(super) fn rejected_call_kept(
     max_bytes: usize,
 ) -> bool {
     match fn_name {
-        "code_write" | "code_compute" | "code_change" => {}
+        "code_write" | "code_compute" | "code_change" | "code_read" => {}
         _ => return false,
     }
 
@@ -87,6 +112,12 @@ pub(super) fn rejected_call_kept(
     };
 
     if crate::json::stringify(&call.arguments) != fn_args {
+        return false;
+    }
+    if fn_name == "code_read"
+        && (fn_args.len() > max_bytes
+            || !cursor_range_rejection(&call.arguments, &result, max_bytes))
+    {
         return false;
     }
     if !cfg!(feature = "study-atomic-edits")

@@ -332,53 +332,6 @@ pub(super) fn read_subrole(
     Ok(SubroleRead::Present(classify_subrole_string(&s)))
 }
 
-#[cfg(test)]
-mod subrole_classification_tests {
-    use super::*;
-
-    #[test]
-    fn empty_and_unknown_are_ordinary() {
-        assert_eq!(classify_subrole_string(""), SubroleClass::Ordinary);
-        assert_eq!(classify_subrole_string("AXUnknown"), SubroleClass::Ordinary);
-    }
-
-    #[test]
-    fn secure_and_window_buttons_are_recognized() {
-        assert_eq!(
-            classify_subrole_string("AXSecureTextField"),
-            SubroleClass::Secure
-        );
-        assert_eq!(
-            classify_subrole_string("AXCloseButton"),
-            SubroleClass::CloseButton
-        );
-        assert_eq!(
-            classify_subrole_string("AXZoomButton"),
-            SubroleClass::ZoomButton
-        );
-        assert_eq!(
-            classify_subrole_string("AXMinimizeButton"),
-            SubroleClass::MinimizeButton
-        );
-        assert_eq!(
-            classify_subrole_string("AXFullScreenButton"),
-            SubroleClass::FullScreenButton
-        );
-    }
-
-    #[test]
-    fn unknown_strings_are_ineligible() {
-        assert_eq!(
-            classify_subrole_string("AXCustomThing"),
-            SubroleClass::Ineligible
-        );
-        assert_eq!(
-            classify_subrole_string("AXNextButton"),
-            SubroleClass::Ineligible
-        );
-    }
-}
-
 pub(super) fn is_attr_settable(
     ctx: OpCtx<'_>,
     el: &RetainedCf,
@@ -679,5 +632,52 @@ impl AttrCache {
             title_ui_element: make_cfstring("AXTitleUIElement")?,
             window_name: make_cfstring("AXWindow")?,
         })
+    }
+}
+
+#[cfg(test)]
+mod subrole_classification_tests {
+    use super::*;
+
+    #[test]
+    fn empty_and_unknown_are_ordinary() {
+        assert_eq!(classify_subrole_string(""), SubroleClass::Ordinary);
+        assert_eq!(classify_subrole_string("AXUnknown"), SubroleClass::Ordinary);
+    }
+
+    #[test]
+    fn secure_and_window_buttons_are_recognized() {
+        assert_eq!(
+            classify_subrole_string("AXSecureTextField"),
+            SubroleClass::Secure
+        );
+        assert_eq!(
+            classify_subrole_string("AXCloseButton"),
+            SubroleClass::CloseButton
+        );
+        assert_eq!(
+            classify_subrole_string("AXZoomButton"),
+            SubroleClass::ZoomButton
+        );
+        assert_eq!(
+            classify_subrole_string("AXMinimizeButton"),
+            SubroleClass::MinimizeButton
+        );
+        assert_eq!(
+            classify_subrole_string("AXFullScreenButton"),
+            SubroleClass::FullScreenButton
+        );
+    }
+
+    #[test]
+    fn unknown_strings_are_ineligible() {
+        assert_eq!(
+            classify_subrole_string("AXCustomThing"),
+            SubroleClass::Ineligible
+        );
+        assert_eq!(
+            classify_subrole_string("AXNextButton"),
+            SubroleClass::Ineligible
+        );
     }
 }

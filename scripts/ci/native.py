@@ -140,6 +140,12 @@ def build(args, result):
                job / "build.log", timeout=1800)
     executable = "sky-rs.exe" if result["platform"] == "windows-x86_64" else "sky-rs"
     binary = target / "release" / executable
+    result["phase"] = "profile-regressions"
+    for suite in ("registration_cli", "telemetry_cli"):
+        run_logged(
+            [sys.executable, "-I", "-B", str(source / "crates/sky/tests" / (suite + ".py")), str(binary)],
+            source, env, job / (suite + ".log"), timeout=180,
+        )
     result["phase"] = "package"
     identity = json.loads(subprocess.check_output([str(binary), "--version"], env=env, timeout=20))
     if identity.get("source_commit") != result["commit"]:

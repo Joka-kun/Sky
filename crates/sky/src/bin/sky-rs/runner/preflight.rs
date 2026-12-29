@@ -50,6 +50,29 @@ pub(super) fn cancellable_preflight<T>(
 
 pub(super) const MISSING_TOOL_HINT: &str = "Put prose acceptance criteria in task. Each checks item must start with an executable available in the check environment. If the command is correct, configure an image containing that tool.";
 
+/// Refine only the generic fallback. A backend can already have a more
+/// specific recovery step, for example for the configured macOS interpreter.
+/// The caller sets the top-level executable from a declared check only.
+pub(super) fn refine_missing_tool_hint(result: &mut JsonValue, engine: Engine) {
+    if util::get_str(result, "next_step") != Some(MISSING_TOOL_HINT) {
+        return;
+    }
+    let toolchain = match util::get_str(result, "executable") {
+        Some("node" | "nodejs" | "npm" | "npx") => "Node.js and the requested executable",
+        Some("cargo" | "rustc" | "rustfmt") => "the Rust toolchain",
+        Some("go" | "gofmt") => "the Go toolchain",
+        Some("python" | "python3") => "Python",
+        _ => return,
+    };
+    let mut hint = format!(
+        "Provide {toolchain} in the check environment, then rerun the original checks unchanged."
+    );
+    if matches!(engine, Engine::Docker | Engine::Podman) {
+        hint.push_str(" Use sky-rs verify-image with --check to confirm availability in the image. It never installs tools.");
+    }
+    util::set_field(result, "next_step", s(hint));
+}
+
 impl Run<'_> {
     pub(super) fn preflight(&self, docs: &contract::Documents) -> Result<Option<Outcome>, String> {
         let Self {
@@ -87,14 +110,23 @@ impl Run<'_> {
             let preflight =
                 cancellable_preflight(run, cancel_path.as_deref(), run_deadline, |cancel| {
                     if engine == Engine::NativeMacos {
-                        return config::check_isolation(
+                        config::check_isolation(
                             base,
                             "native_macos",
                             oci_profile,
                             cancel,
                             sky::model_client::Deadline::At(run_deadline),
-                        )
-                        .map(|()| None);
+                        )?;
+                        #[cfg(target_os = "macos")]
+                        return sky::command_spec::missing_check_executable(
+                            &docs.policy.checks,
+                            process::python_for_checks(base, &self.plan.commands)
+                                .ok()
+                                .flatten()
+                                .as_deref(),
+                        );
+                        #[cfg(not(target_os = "macos"))]
+                        return Ok(None);
                     }
                     sky::container_engine::missing_check_executable(
                         &docs.policy.checks,
@@ -124,7 +156,14 @@ impl Run<'_> {
                     );
                     util::set_field(&mut result, "check_id", s(&row.id));
                     util::set_field(&mut result, "executable", s(&row.argv[0]));
-                    util::set_field(&mut result, "next_step", s(MISSING_TOOL_HINT));
+                    let hint = if engine == Engine::NativeMacos && row.argv[0] == "python3" {
+                        "Check the configured Python interpreter. The native sandbox requires an executable system or Homebrew Python outside a virtual environment. Restore it or configure a new installation."
+                    } else if engine == Engine::NativeMacos {
+                        "The native sandbox cannot resolve this check. Verify the tool basename and availability in the trusted macOS tool directories. Keep the required check intact."
+                    } else {
+                        MISSING_TOOL_HINT
+                    };
+                    util::set_field(&mut result, "next_step", s(hint));
                     run_event(
                         trace,
                         "check_executable_missing",
@@ -134,6 +173,7 @@ impl Run<'_> {
                             ("stage", s("preflight")),
                         ],
                     );
+                    refine_missing_tool_hint(&mut result, engine);
                     Some((result, 1))
                 }
                 Err(reason) => {
@@ -155,12 +195,24 @@ impl Run<'_> {
                     );
                     util::set_field(&mut result, "status", s(status));
                     if code == "CHECK_BACKEND_FAILED" {
-                        util::set_field(&mut result, "error", s(reason));
+                        util::set_field(&mut result, "error", s(&reason));
                         util::set_field(
                             &mut result,
                             "next_step",
                             s(if engine == Engine::NativeMacos {
                                 "Run sky-rs doctor from the MCP launch environment. Start Sky outside a nested macOS sandbox or use an isolated container engine."
+                            } else if matches!(
+                                reason.as_str(),
+                                "Cannot connect to the configured OCI engine"
+                                    | "OCI socket unavailable"
+                            ) {
+                                if cfg!(windows) {
+                                    "Start Docker Desktop in Linux container mode. Check the server with docker version and run sky-rs doctor from the MCP launch environment."
+                                } else {
+                                    "Check the configured local engine and its socket from the MCP launch environment, then run sky-rs doctor."
+                                }
+                            } else if reason == "Image not installed" {
+                                "Restore the pinned check image and run sky-rs verify-image with the same image and required checks."
                             } else {
                                 "Run sky-rs doctor and verify the configured OCI engine and image."
                             }),
@@ -185,5 +237,66 @@ impl Run<'_> {
         }
 
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod missing_tool_hint_tests {
+    use super::*;
+
+    fn hint(executable: &str, engine: Engine, fallback: &str) -> String {
+        let mut result = obj(vec![
+            ("executable", s(executable)),
+            ("next_step", s(fallback)),
+        ]);
+        refine_missing_tool_hint(&mut result, engine);
+        util::require_str(&result, "next_step").unwrap()
+    }
+
+    #[test]
+    fn known_toolchains_preserve_checks_and_use_the_correct_environment() {
+        for (executable, toolchain) in [
+            ("node", "Node.js"),
+            ("nodejs", "Node.js"),
+            ("npm", "Node.js"),
+            ("npx", "Node.js"),
+            ("cargo", "Rust toolchain"),
+            ("rustc", "Rust toolchain"),
+            ("rustfmt", "Rust toolchain"),
+            ("go", "Go toolchain"),
+            ("gofmt", "Go toolchain"),
+            ("python", "Python"),
+            ("python3", "Python"),
+        ] {
+            for engine in [
+                Engine::Docker,
+                Engine::Podman,
+                Engine::NativeMacos,
+                Engine::Host,
+            ] {
+                let step = hint(executable, engine, MISSING_TOOL_HINT);
+                assert!(step.contains(toolchain));
+                assert!(step.contains("original checks unchanged"));
+                let container = matches!(engine, Engine::Docker | Engine::Podman);
+                assert_eq!(step.contains("verify-image with --check"), container);
+                assert_eq!(step.contains("never installs tools"), container);
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_tools_and_specific_backend_guidance_are_left_alone() {
+        assert_eq!(
+            hint("untrusted-input", Engine::Docker, MISSING_TOOL_HINT),
+            MISSING_TOOL_HINT
+        );
+        let native = "Check the configured Python interpreter.";
+        assert_eq!(hint("python3", Engine::NativeMacos, native), native);
+        let mut missing = obj(vec![("next_step", s(MISSING_TOOL_HINT))]);
+        refine_missing_tool_hint(&mut missing, Engine::Docker);
+        assert_eq!(
+            util::get_str(&missing, "next_step"),
+            Some(MISSING_TOOL_HINT)
+        );
     }
 }

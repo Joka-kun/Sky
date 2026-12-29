@@ -193,6 +193,11 @@ fn docker_and_podman_ids_and_output_paths_support_prepare_and_build_diagnostics(
 fixture=${{0%/*}}
 case "$1 $2" in
   'image inspect')
+    case "$3" in
+      sky-offline:test) echo 'error during connect: private-path' >&2; exit 1 ;;
+      sky-missing:test) echo 'No such image: private-image' >&2; exit 1 ;;
+      sky-unknown:test) echo 'private-diagnostic' >&2; exit 1 ;;
+    esac
     inspected='{observed_id}'
     config='{{}}'
     if [ "$3" = '{built_id}' ]; then
@@ -237,6 +242,26 @@ esac
             json::parse(&fs::read_to_string(Path::new(base).join("runtime/engine.json")).unwrap())
                 .unwrap();
         assert_eq!(cfg.get("image_id").unwrap().as_str(), Some(id.as_str()));
+        for (reference, expected) in [
+            (
+                "sky-offline:test",
+                "Cannot connect to the configured OCI engine",
+            ),
+            ("sky-missing:test", "Image not installed"),
+            ("sky-unknown:test", "Cannot inspect the OCI image"),
+        ] {
+            let failure = dir.cli(&[
+                "verify-image",
+                "--base",
+                base,
+                "--image",
+                reference,
+                "--check",
+                "node --version",
+            ]);
+            assert!(!String::from_utf8_lossy(&failure.stderr).contains("private-"));
+            assert_eq!(error(failure), expected);
+        }
         // Both inspect representations must reach the same container-create
         // sentinel. The fixture never launches a container.
         assert_eq!(

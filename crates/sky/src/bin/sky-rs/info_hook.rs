@@ -1,5 +1,5 @@
-//! Codex invokes this command for every submission. Unrelated or malformed
-//! events must be silent. The only possible output is the bundled skill body.
+//! Submit a fixed routing hint. Never quote a prompt, schedule a worker or
+//! read a project here. The parent decides when a bounded step exists.
 use super::{info_skill, install, registration, util};
 use sky::json::{JsonValue, MAX_CONTROL_JSON_BYTES};
 use std::io::{self, Read, Write};
@@ -62,23 +62,100 @@ fn mentions_sky(prompt: &str) -> bool {
     false
 }
 
-fn context(input: &str) -> Option<JsonValue> {
-    let event = sky::json::parse_control(input).ok()?;
-    if util::get_str(&event, "hook_event_name")? != EVENT
-        || !mentions_sky(util::get_str(&event, "prompt")?)
+const AUTO: &str = "Sky Auto. After discovery and at each new step, use sky_delegate for each authorized, checkable subtask, even a website typo. Respect opt-outs and data permissions. Answer simple questions directly. Keep architecture, decisions and acceptance with the parent. Design, images and 3D need explicit assignment to Sky. Separate independent text or code.";
+const ASK: &str =
+    "Sky Ask. Identify checkable work as it emerges. Obtain user approval before delegation.";
+const MANUAL: &str = "Sky Manual. Delegate only work explicitly assigned to Sky by the user.";
+const BOUNDS: &str = "Parent owns architecture, decisions and acceptance. Design, images and 3D need explicit assignment to Sky. Respect opt-outs and data permissions.";
+const PROCEDURE: &str = "When delegating, call sky_delegate once per scope with exact inputs, outputs and focused checks. Await SUCCEEDED without polling. Reuse passed checks and inspect the relevant diff. Expand review for risk, coverage gaps or requirements. Never auto-apply.";
+
+fn mode() -> &'static str {
+    match std::env::var("SKY_DELEGATION")
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "" | "auto" => "auto",
+        "ask" => "ask",
+        _ => "manual",
+    }
+}
+
+fn routing(mode: &str) -> String {
+    match mode {
+        "auto" => AUTO.into(),
+        "ask" => format!("{ASK} {BOUNDS}"),
+        _ => format!("{MANUAL} {BOUNDS}"),
+    }
+}
+
+pub(super) fn guidance() -> String {
+    format!(
+        "{} {PROCEDURE} For Sky questions see https://github.com/teo-nex/Sky#readme",
+        routing(mode())
+    )
+}
+
+fn hint(prompt: &str, mode: &str) -> Option<String> {
+    let lower = prompt.trim().to_lowercase();
+    if lower.is_empty()
+        || lower.split_whitespace().any(|token| {
+            matches!(
+                token.trim_end_matches(['.', ',', ':', '?', '!']),
+                "$sky" | "$sky-info" | "$sky-cost" | "$sky-doctor" | "$sky-review"
+            )
+        })
     {
         return None;
     }
+    let normalized = lower.split_whitespace().collect::<Vec<_>>().join(" ");
+    if [
+        "без скай",
+        "без ская",
+        "без sky",
+        "не используй скай",
+        "не используй sky",
+        "не делегируй",
+        "не подключай скай",
+        "не подключай sky",
+        "without sky",
+        "don't use sky",
+        "do not use sky",
+        "no sky",
+        "do not delegate",
+        "don't delegate",
+    ]
+    .iter()
+    .any(|v| {
+        normalized.match_indices(v).any(|(i, _)| {
+            let word = |c: char| c.is_alphanumeric() || c == '_';
+            !normalized[..i].ends_with(word) && !normalized[i + v.len()..].starts_with(word)
+        })
+    }) {
+        return None;
+    }
+    Some(routing(mode))
+}
+
+fn context(input: &str) -> Option<JsonValue> {
+    let event = sky::json::parse_control(input).ok()?;
+    if util::get_str(&event, "hook_event_name")? != EVENT {
+        return None;
+    }
+    let prompt = util::get_str(&event, "prompt")?;
+    let mut guidance = hint(prompt, mode())?;
     let config = registration::profile_path().ok()?;
     let body = info_skill::instructions(&config)?;
+    if mentions_sky(prompt) {
+        guidance.push_str("\nSky (sky-info skill)\n");
+        guidance.push_str(&body);
+    }
     Some(util::obj(vec![(
         "hookSpecificOutput",
         util::obj(vec![
             ("hookEventName", util::s(EVENT)),
-            (
-                "additionalContext",
-                util::s(format!("Sky (sky-info skill)\n{body}")),
-            ),
+            ("additionalContext", util::s(guidance)),
         ]),
     )]))
 }
@@ -99,6 +176,35 @@ pub(super) fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_reconsiders_unstructured_work_without_echoing_input() {
+        for prompt in [
+            "продолжи",
+            "сделай нормально",
+            "исправь опечатку на сайте",
+            "fix CANARY",
+            "исправь без скайпа",
+            "no skyline",
+            "Review PR",
+            "3D",
+        ] {
+            assert_eq!(hint(prompt, "auto").as_deref(), Some(AUTO));
+        }
+        for prompt in [
+            "",
+            "  ",
+            "сегодня без   Ская",
+            "Не используй Sky",
+            "don't delegate",
+            "$sky-cost, помоги",
+            "$sky-info",
+        ] {
+            assert!(hint(prompt, "auto").is_none());
+        }
+        assert!(hint("Help", "ask").unwrap().starts_with(ASK));
+        assert!(hint("Help", "manual").unwrap().starts_with(MANUAL));
+    }
 
     #[test]
     fn product_mentions_and_ordinary_prompts() {

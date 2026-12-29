@@ -9,10 +9,15 @@ use super::{JsonValue, Session};
 const REVIEW: &str = "Check the length of the Python literal compared with a string loop variable. One iteration yields one character. Repeated escaping can produce two characters at runtime. Distinguish the saved Python source from JSON transport. For a single backslash, Python source uses two backslashes between quotes. Reread the saved file, check the intended characters, correct only if necessary, then run code_verify with complete:true again.";
 
 fn identifier(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 64
-        && !s.as_bytes()[0].is_ascii_digit()
-        && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+    // A conservative hint, not a Python parser. Preserve the 64-character
+    // budget and support ordinary non-ASCII names without accepting numeric starts.
+    let mut chars = s.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_alphabetic() || first == '_')
+        && chars
+            .enumerate()
+            .all(|(i, c)| i < 63 && (c.is_alphabetic() || c.is_ascii_digit() || c == '_'))
 }
 
 // Ordinary quoted Python literals only. Two escaped backslashes, or an
@@ -230,5 +235,32 @@ mod tests {
         ] {
             assert!(!declares_string(declaration, "row"));
         }
+    }
+}
+
+#[cfg(test)]
+mod identifier_hint_tests {
+    use super::*;
+
+    #[test]
+    fn python_hint_accepts_bounded_cyrillic_identifiers() {
+        let name = "ж".repeat(64);
+        assert!(identifier("_поле2"));
+        assert!(!identifier("2поле"));
+        assert!(!identifier(""));
+        assert!(!identifier("две части"));
+        assert!(!identifier("v²"));
+        assert!(identifier(&name));
+        assert!(!identifier(&"ж".repeat(65)));
+
+        let source = r#"def parse(строка: str):
+    for буква in строка:
+        if буква == "\\\\":
+            return буква
+"#;
+        assert_eq!(
+            sequence(source),
+            Some(("def parse(строка: str):", "строка"))
+        );
     }
 }

@@ -5,9 +5,9 @@
 //! Validate the current project before reserving any persistent job budget.
 use super::Policy;
 use crate::admission::{
-    self, MAX_WRITABLE as MAX_WRITABLE_PATHS, MIN_RUN_DISK_BYTES, available_space,
-    excluded_component as excluded_project_component, is_media_file as media_file,
-    parse_command as parse_check_command, validate_input as validate_project_path,
+    self, MIN_RUN_DISK_BYTES, available_space, excluded_component as excluded_project_component,
+    is_media_file as media_file, parse_command as parse_check_command,
+    validate_input as validate_project_path, validate_scope_path,
 };
 use crate::json::JsonValue;
 use std::{
@@ -195,6 +195,16 @@ fn select_policy_files(policy: &Policy) -> Result<(BTreeMap<String, String>, boo
     Ok((files, scoped_names.is_some()))
 }
 
+fn parse_checks(checks: &[String]) -> Result<Vec<Vec<String>>, String> {
+    checks
+        .iter()
+        .enumerate()
+        .map(|(index, check)| {
+            parse_check_command(check).map_err(|error| admission::check_error(index, error))
+        })
+        .collect()
+}
+
 fn validate_job_scope(
     policy: &Policy,
     files: &BTreeMap<String, String>,
@@ -203,11 +213,9 @@ fn validate_job_scope(
     let project = Path::new(&policy.project);
     let mut writes = BTreeSet::new();
     for path in &policy.write {
-        validate_project_path(path, false)?;
+        validate_scope_path(path, "--write")?;
         if !files.contains_key(path) {
-            return Err(format!(
-                "Writable paths must already exist and be selected: {path}"
-            ));
+            return Err(admission::missing_write_path(path));
         }
         writes.insert(path.clone());
     }
@@ -222,7 +230,7 @@ fn validate_job_scope(
         BTreeSet::new()
     };
     for path in &policy.create {
-        validate_project_path(path, false)?;
+        validate_scope_path(path, "--create")?;
         let fold = crate::contract::security_name_fold(path);
         if occupied.contains(&fold) {
             return Err(format!("Create paths must be absent: {path}"));
@@ -249,12 +257,7 @@ fn validate_job_scope(
         occupied.insert(fold);
         creates.insert(path.clone());
     }
-    if writes.is_empty() && creates.is_empty() || writes.len() + creates.len() > MAX_WRITABLE_PATHS
-    {
-        return Err(format!(
-            "Declare 1-{MAX_WRITABLE_PATHS} distinct writable paths across --write and --create"
-        ));
-    }
+    admission::validate_writable_count(writes.len() + creates.len())?;
     if writes.iter().any(|w| creates.contains(w)) {
         return Err("A path cannot be both --write and --create".into());
     }
@@ -270,11 +273,7 @@ pub(super) fn preflight_job(policy: &Policy, task: &str) -> Result<(), String> {
     }
     let (files, scoped) = select_policy_files(policy)?;
     let writable = validate_job_scope(policy, &files, scoped)?;
-    let commands: Vec<Vec<String>> = policy
-        .checks
-        .iter()
-        .map(|check| parse_check_command(check))
-        .collect::<Result<_, _>>()?;
+    let commands = parse_checks(&policy.checks)?;
     if policy.engine == "host" {
         for argv in &commands {
             crate::command::host_check_supported(argv)?;
@@ -308,4 +307,21 @@ pub(super) fn preflight_job(policy: &Policy, task: &str) -> Result<(), String> {
     crate::envelope::seal(Path::new(&policy.project), &docs.draft, &docs.policy)
         .map_err(|e| format!("Contract rejected during preflight: {e}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_check_error_identifies_check_number() {
+        let error = parse_checks(&["cargo test".into(), "   ".into()]).unwrap_err();
+        assert!(error.starts_with("Invalid acceptance check 2:"), "{error}");
+    }
+
+    #[test]
+    fn invalid_scope_path_error_identifies_option_and_path() {
+        let error = validate_scope_path("../outside", "--create").unwrap_err();
+        assert!(error.contains("Invalid --create path \"../outside\""));
+    }
 }

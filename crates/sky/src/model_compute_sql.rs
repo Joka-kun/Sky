@@ -15,6 +15,7 @@ use rusqlite::{
 };
 use std::cell::Cell as Counter;
 
+pub(super) const RECURSION: &str = "Recursive SQL is unavailable. Use a non-recursive CTE or a separate integer formula with fold or foldmap.";
 pub(super) const QUERY_PATH: &str = "This SQL call has no input file. To query the input table data, supply the granted path on every code_compute call. Use one read-only SELECT or non-recursive WITH.";
 pub(super) const QUERY_FIELDS: &str = "Use one read-only SELECT or non-recursive WITH over data. Reread the header or JSON keys with code_read. Use those exact column names and quote reserved words.";
 pub(super) const TABLE_QUERY: &str = "Use one read-only SELECT or non-recursive WITH over data and the exact field names. Check column spelling and quote reserved words.";
@@ -38,6 +39,12 @@ pub(super) fn is_query(expr: &str) -> bool {
     };
     (word.eq_ignore_ascii_case("SELECT") || word.eq_ignore_ascii_case("WITH"))
         && !rest.trim_start().starts_with('=')
+}
+
+fn starts_recursive_cte(expr: &str) -> bool {
+    let mut words = expr.split_whitespace();
+    matches!((words.next(), words.next()), (Some(a), Some(b))
+        if a.eq_ignore_ascii_case("WITH") && b.eq_ignore_ascii_case("RECURSIVE"))
 }
 
 pub(super) fn label(s: &str) -> bool {
@@ -279,6 +286,7 @@ pub(super) fn query(expr: &str, source: Option<(&str, &[u8])>, budget: &mut Budg
     // A previous query never binds a file for the next call. Use only
     // fixed messages here, since SQLite diagnostics can contain input text.
     let mut stmt = db.prepare(expr).map_err(|error| match sql_error(error) {
+        TABLE_QUERY if starts_recursive_cte(expr) => RECURSION,
         TABLE_QUERY if source.is_none() => QUERY_PATH,
         TABLE_QUERY => QUERY_FIELDS,
         other => other,
@@ -331,6 +339,13 @@ mod tests {
             &mut Budget::new(),
         )
     }
+    #[test]
+    fn rejected_recursive_cte_does_not_suggest_supplying_a_file() {
+        let q = "with RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM t WHERE n<4) SELECT n FROM t";
+        assert_eq!(query(q, None, &mut Budget::new()), Err(RECURSION));
+        assert_eq!(super::super::trusted_hint(Some(RECURSION)), Some(RECURSION));
+    }
+
     #[test]
     fn prepare_hints_distinguish_missing_files_and_column_names() {
         let q = "SELECT n FROM data";

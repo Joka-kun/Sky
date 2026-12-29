@@ -11,15 +11,16 @@ struct Active {
     handle: thread::JoinHandle<()>,
 }
 
-const REMOTE_INSTRUCTIONS: &str = "Call sky_delegate once. If a brief exists, send only 'Follow <path>' plus missing constraints. Inspect the receipt and relevant changes. Expand review for risk, gaps or requirements. Never auto-apply.";
+const REMOTE_INSTRUCTIONS: &str = "Only use a user-authorized SSH target. If a brief exists, send only 'Follow <path>' plus missing constraints. Inspect the receipt and relevant changes. Expand review for risk, gaps or requirements. Never auto-apply.";
 const EXEC_MS: u64 = sky::mcp_server::TERMINAL_TOOL_TIMEOUT_SECONDS * 1000;
 
 fn instructions(guide: ClientGuide) -> String {
+    let policy = crate::info_hook::guidance();
     if guide == ClientGuide::Native {
-        return REMOTE_INSTRUCTIONS.into();
+        return format!("{policy} {REMOTE_INSTRUCTIONS}");
     }
     format!(
-        "{REMOTE_INSTRUCTIONS} Use one concise functions.exec for Sky and all requested follow-ups:\n\
+        "{policy} {REMOTE_INSTRUCTIONS} Use one concise functions.exec for Sky and all requested follow-ups:\n\
          // @exec: {{\"yield_time_ms\": {EXEC_MS}}}\n\
          Await r. If r.isError || JSON.parse(r.content[0].text).state!=='SUCCEEDED', print r and exit(). \
          Then await explicit follow-ups in order, stopping on error. Print only last result or first failure. No store/load."

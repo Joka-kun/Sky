@@ -161,14 +161,13 @@ pub fn install_with_options(
         restrict_windows_directory(&stage)?;
         util::ensure_dir(&stage.join("bin"), 0o700)?;
         util::write_new(&stage.join(executable()), &bytes, 0o700)?;
-        let skill = info_skill::bundle(&stage)?;
-        let marker = obj(vec![
-            (info_skill::KEY, s(skill)),
+        let mut marker = obj(vec![
             ("owner", s("sky-rs")),
             ("version", s(VERSION)),
             ("prefix", s(prefix_text)),
             ("binary_sha256", s(digest)),
         ]);
+        info_skill::bundle(&stage, &mut marker)?;
         util::save_json(&stage.join("INSTALL.json"), &marker)?;
         enabled = choice.initialize(&stage);
         fs::rename(&stage, &prefix).map_err(|e| format!("cannot publish installation: {e}"))
@@ -268,9 +267,17 @@ pub fn uninstall(prefix: &Path, opts: &Opts) -> Result<JsonValue, String> {
     {
         return Err("Run uninstall from the original binary outside this prefix".into());
     }
-    let has_info_skill = util::read_json(&root.join("INSTALL.json"), 8192)?
-        .get(info_skill::KEY)
-        .is_some();
+    let marker = util::read_json(&root.join("INSTALL.json"), 8192)?;
+    let managed = |name: &str, directory: bool| {
+        info_skill::ALL.iter().any(|skill| {
+            marker.get(skill.key).is_some()
+                && if directory {
+                    name == "skills" || skill.file.strip_suffix("/SKILL.md") == Some(name)
+                } else {
+                    name == skill.file
+                }
+        })
+    };
     let allowed: BTreeSet<&str> = [
         executable(),
         "INSTALL.json",
@@ -284,6 +291,7 @@ pub fn uninstall(prefix: &Path, opts: &Opts) -> Result<JsonValue, String> {
         "auth/host-id",
         "telemetry.json",
         "telemetry.lock",
+        "telemetry-queue.lock",
         "telemetry-delivery.json",
     ]
     .into_iter()
@@ -327,13 +335,15 @@ pub fn uninstall(prefix: &Path, opts: &Opts) -> Result<JsonValue, String> {
                         | "runtime/projects"
                         | "integrations"
                         | super::registration::RECORD_DIR
-                ) || (has_info_skill && matches!(name.as_str(), "skills" | "skills/sky-info"))
+                ) || managed(&name, true)
                     || name.starts_with("runs/"))
             {
                 todo.push(path);
             } else if (kind.is_file()
                 && (allowed.contains(name.as_str())
-                    || (has_info_skill && name == info_skill::FILE)
+                    || managed(&name, false)
+                    || (super::telemetry::queue_file(&name)
+                        && entry.metadata().is_ok_and(|meta| meta.len() == 0))
                     || policy
                     || project_profile
                     || codex_record))

@@ -48,10 +48,7 @@ fn validate_raw_path_components(raw: &str) -> bool {
 
 /// Validates file leaf for plan/operator: ordinary non-empty leaf not starting with dot.
 fn validate_file_leaf(leaf: &str) -> bool {
-    if leaf.is_empty() || leaf.starts_with('.') || leaf.contains('/') {
-        return false;
-    }
-    true
+    !leaf.is_empty() && !leaf.starts_with('.') && !leaf.contains('/')
 }
 
 fn split_path_ancestor_and_leaf(raw: &str) -> Option<(&str, &str)> {

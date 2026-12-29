@@ -7,7 +7,7 @@ use crate::artifacts::Package;
 use crate::checks::CheckReceipt;
 use crate::independent_review::Review;
 use crate::json::JsonValue;
-use crate::source_actions::{self, Outcome};
+use crate::source_actions::{self, ApplyWindow, Outcome};
 use crate::workspace::Prepared;
 
 pub struct ApplyReceipt {
@@ -181,12 +181,12 @@ impl Approval {
         let review_digest = review.digest().to_string();
         let plan_revision = plan.revision().to_string();
 
-        // Then source_actions::execute(producer, &mut plan) exactly once.
+        // Execute the approved source plan exactly once.
         // No Prepared/Package/Review/Permit verify or fresh commands after first source attempt;
         // accepted helper owns lifecycle/forward proof/compensation. No source or artifact writes by facade itself.
         // On preflight fail Err string, consumed token and producer still ready/unchanged;
         // engine failure returns Ok honest failed ApplyReceipt.
-        let outcome: Outcome = source_actions::execute(producer, &mut plan);
+        let outcome: Outcome = source_actions::execute(producer, &mut plan, None)?;
 
         Ok(ApplyReceipt {
             capability: crate::checks::LOCAL_CHECK_CAPABILITY,
@@ -216,6 +216,7 @@ impl Approval {
         review: &Review,
         cancel: &std::sync::atomic::AtomicBool,
         deadline: impl Into<crate::model_client::Deadline>,
+        marker: Option<&crate::cancel_marker::CancelMarker>,
     ) -> Result<ApplyReceipt, String> {
         // First operation MUST self.take(producer, package, review), consuming even preflight failure
         let permit = self.take(producer, package, review)?;
@@ -258,19 +259,19 @@ impl Approval {
         let review_digest = review.digest().to_string();
         let plan_revision = plan.revision().to_string();
 
-        if cancel.load(std::sync::atomic::Ordering::Acquire) {
-            return Err("CANCELLED".to_string());
-        }
-        if std::time::Instant::now() >= deadline {
-            return Err("DEADLINE_EXCEEDED".to_string());
-        }
+        let window = ApplyWindow {
+            cancel,
+            deadline,
+            marker,
+        };
+        window.check()?;
 
-        // Then source_actions::execute(producer, &mut plan) exactly once.
+        // Execute the approved source plan exactly once.
         // No Prepared/Package/Review/Permit verify or fresh commands after first source attempt;
         // accepted helper owns lifecycle/forward proof/compensation. No source or artifact writes by facade itself.
         // On preflight fail Err string, consumed token and producer still ready/unchanged;
         // engine failure returns Ok honest failed ApplyReceipt.
-        let outcome: Outcome = source_actions::execute(producer, &mut plan);
+        let outcome: Outcome = source_actions::execute(producer, &mut plan, Some(window))?;
 
         Ok(ApplyReceipt {
             capability: "native-rootless-oci",

@@ -13,6 +13,7 @@ def main():
     rows=[]
     cases={'original-ttl-lru':a.fixture.read_bytes(),
         'unicode-crlf':('first\r\n'+'界🦀e\u0301'*9000+'\r\n\r\nlast').encode(),
+        'split-crlf': ('x' * 11996 + '\r\nnext\u2028line\x0b1: literal\n').encode(),
         'prefix-boundary':('x'*11993+'\n'+'\na'*20).encode()}
     for name,data in cases.items():
         base=root/name;base.mkdir(mode=0o700);project=base/'source';project.mkdir(mode=0o700)
@@ -73,14 +74,24 @@ def main():
         result=json.loads(run.stdout);assert not errors,(errors,result)
         assert result.get('error') is None,result
         assert pages and not pages[-1]['truncated'],result
-        lines={}
+        # Rust numbers LF-delimited lines. A cursor can resume mid-line,
+        # including between CR and LF. Keep every byte after the prefix.
+        if name == 'split-crlf':
+            assert len(pages) == 2 and pages[0]['text'].endswith('\r')
+            assert pages[1]['text'].startswith('1: \n2: next')
+        segments = []
+        line = 1
         for page in pages:
-            for fragment in page['text'].splitlines(keepends=True):
-                n,text=fragment.split(': ',1);lines[int(n)]=lines.get(int(n),'')+text.removesuffix('\n')
-        source=data.decode();expected=source.split('\n')
-        if source.endswith('\n'):expected.pop()
-        expected=[s.removesuffix('\r') for s in expected]
-        assert list(lines.values())==expected
+            text = page['text']
+            while text:
+                prefix = f'{line}: '
+                assert text.startswith(prefix), (name, line, text[:40])
+                content, lf, text = text[len(prefix):].partition('\n')
+                assert content or lf, (name, line, 'empty page fragment')
+                segments.append(content + lf)
+                if lf:
+                    line += 1
+        assert ''.join(segments).encode('utf-8') == data, name
         assert (project/'long.txt').read_bytes()==data
         row=dict(case=name,passed=True,pages=len(pages),scripted_requests=len(received),source_sha256=hashlib.sha256(data).hexdigest(),source_bytes=len(data),max_text_chars=max(len(p['text']) for p in pages))
         rows.append(row);print(json.dumps(row),flush=True)

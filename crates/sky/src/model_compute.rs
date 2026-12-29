@@ -41,6 +41,9 @@ const MAX_RESULT_ITEMS: usize = 128;
 const MAX_RESULT_BYTES: usize = 2048;
 const EXPR_SIZE: &str = "expr must contain 1 to 4096 UTF-8 bytes.";
 const LIST_SIZE: &str = "Lists, table rows and columns are limited to 2048 entries each.";
+const RANGE_BOUNDS: &str =
+    "range(start,stop) uses integer bounds 0 <= start <= stop <= 2048. The stop value is excluded.";
+const VECTOR_LIMIT: &str = "Calculation budget exceeded. foldmap already loops over i. Return one cell using i, row x and vector acc. To build a full vector once per row use fold instead.";
 const RANGE: &str = "range(n) requires an integer from 0 through 2048; it yields 0 through n-1.";
 const POW: &str = "pow(base,exponent) requires an integer exponent from 0 through 127.";
 const CARET: &str =
@@ -59,6 +62,11 @@ const EMPTY_INDEX: &str = "The list is empty; it has no valid index.";
 const INDEX_PREFIX: &str = "List index must satisfy 0 <= index < ";
 const BINDING: &str = "let(name,value,body) needs a variable name other than x, i, acc or data.";
 
+const UNBOUND_IN_LOOP: &str = "Unbound variable in iteration. fold binds x (item), i (index) and acc. In foldmap, x is the row and i is the cell index. For a different name use let(name,x,body).";
+const MAP_BINDING: &str = "Use map(list,expr) with implicit x,i or map(list,name,expr) with a name other than x, i, acc or data.";
+const FLOOR: &str = "Formula division truncates toward zero. For nonnegative ratios use a/b directly. For mathematical floor of negative ratios adjust for a nonzero remainder.";
+const EMPTY_PATH: &str = "Omit path for standalone calculations. Otherwise supply the granted file path. Use fold and foldmap in formulas without SELECT or WITH.";
+
 // Preserve the original messages for checkpoints containing earlier rejections.
 const MESSAGES: &[&str] = &[
     SYNTAX,
@@ -71,6 +79,9 @@ const MESSAGES: &[&str] = &[
     EXPR_SIZE,
     LIST_SIZE,
     RANGE,
+    RANGE_BOUNDS,
+    VECTOR_LIMIT,
+    sql::RECURSION,
     POW,
     CARET,
     SEPARATOR,
@@ -84,6 +95,10 @@ const MESSAGES: &[&str] = &[
     NUMBERS,
     EMPTY_INDEX,
     BINDING,
+    MAP_BINDING,
+    UNBOUND_IN_LOOP,
+    FLOOR,
+    EMPTY_PATH,
     packed::FORM,
     rotation::FORM,
     selection::FORM,
@@ -136,6 +151,9 @@ pub(crate) fn arguments(args: &J) -> R<(&str, Option<&str>)> {
         .map(|v| v.as_str().ok_or(INPUT))
         .transpose()?;
     if let Some(path) = path {
+        if path.is_empty() {
+            return Err(EMPTY_PATH);
+        }
         crate::contract::validate_path_syntax(path, false).map_err(|_| INPUT)?;
     }
     Ok((expr, path))
@@ -552,6 +570,24 @@ struct Eval<'a, 'b> {
     budget: &'b mut Budget,
 }
 impl Eval<'_, '_> {
+    fn with_binding(
+        &mut self,
+        key: &str,
+        value: Value,
+        body: Id,
+        frame: &Frame,
+        depth: usize,
+    ) -> EvalResult<Value> {
+        let previous = self.vars.insert(key.into(), value);
+        let result = self.eval(body, frame, depth);
+        if let Some(value) = previous {
+            self.vars.insert(key.into(), value);
+        } else {
+            self.vars.remove(key);
+        }
+        result
+    }
+
     fn eval(&mut self, id: Id, frame: &Frame, depth: usize) -> EvalResult<Value> {
         if depth > DEPTH {
             return Err(DEPTH_LIMIT.into());
@@ -565,7 +601,13 @@ impl Eval<'_, '_> {
                 "acc" => frame.acc.cloned().ok_or(TYPE.into()),
                 "i" => frame.i.map(|v| Value::Int(v as i128)).ok_or(TYPE.into()),
                 "data" => self.vars.get("data").cloned().ok_or(MISSING_DATA.into()),
-                key => self.vars.get(key).cloned().ok_or(TYPE.into()),
+                key => self.vars.get(key).cloned().ok_or_else(|| {
+                    if frame.x.is_some() {
+                        UNBOUND_IN_LOOP.into()
+                    } else {
+                        TYPE.into()
+                    }
+                }),
             },
             Expr::Index(v, k) => self.eval(*v, frame, d)?.index(&self.eval(*k, frame, d)?),
             Expr::Neg(v) => Ok(Value::Int(
@@ -593,14 +635,7 @@ impl Eval<'_, '_> {
                         return Err(BINDING.into());
                     }
                     let value = self.eval(*value, frame, d)?;
-                    let previous = self.vars.insert(key.into(), value);
-                    let result = self.eval(*body, frame, d);
-                    if let Some(value) = previous {
-                        self.vars.insert(key.into(), value);
-                    } else {
-                        self.vars.remove(key);
-                    }
-                    result
+                    self.with_binding(key, value, *body, frame, d)
                 }
                 ("if", [cond, yes, no]) => {
                     let branch = if self.eval(*cond, frame, d)?.int()? != 0 {
@@ -618,6 +653,21 @@ impl Eval<'_, '_> {
                     let n = n as usize;
                     self.budget.cells(n)?;
                     Ok(list((0..n).map(|i| Value::Int(i as i128)).collect())?)
+                }
+                ("range", [start, stop]) => {
+                    let start = self
+                        .eval(*start, frame, d)?
+                        .int()
+                        .map_err(|_| RANGE_BOUNDS)?;
+                    let stop = self
+                        .eval(*stop, frame, d)?
+                        .int()
+                        .map_err(|_| RANGE_BOUNDS)?;
+                    if start < 0 || start > stop || stop > MAX_LIST as i128 {
+                        return Err(RANGE_BOUNDS.into());
+                    }
+                    self.budget.cells((stop - start) as usize)?;
+                    Ok(list((start..stop).map(Value::Int).collect())?)
                 }
                 ("pow", [base, exponent]) => {
                     let base = self.eval(*base, frame, d)?.int()?;
@@ -699,7 +749,17 @@ impl Eval<'_, '_> {
                                 i: Some(i),
                                 acc: Some(&acc),
                             };
-                            next.push(self.eval(*body, &cell, d)?);
+                            let value = self.eval(*body, &cell, d).map_err(|err| {
+                                // A nested vector can be intentional. Only advise on a failed calculation.
+                                if matches!(err.as_ref(), OP_LIMIT | CELL_LIMIT)
+                                    && matches!(self.ast[*body], Expr::Call("map", _))
+                                {
+                                    VECTOR_LIMIT.into()
+                                } else {
+                                    err
+                                }
+                            })?;
+                            next.push(value);
                         }
                         acc = list(next)?;
                     }
@@ -741,6 +801,24 @@ impl Eval<'_, '_> {
                         };
                     }
                     Ok(acc)
+                }
+                ("floor", [_]) => Err(FLOOR.into()),
+                // Named iteration leaves the enclosing x, i and acc visible.
+                ("map", [v, binding, body]) => {
+                    let Expr::Var(key) = self.ast[*binding] else {
+                        return Err(MAP_BINDING.into());
+                    };
+                    if matches!(key, "x" | "i" | "acc" | "data") {
+                        return Err(MAP_BINDING.into());
+                    }
+                    let v = self.eval(*v, frame, d)?;
+                    let items = v.list()?;
+                    self.budget.cells(items.len())?;
+                    let mut result = Vec::with_capacity(items.len());
+                    for item in items {
+                        result.push(self.with_binding(key, item.clone(), *body, frame, d)?);
+                    }
+                    Ok(list(result)?)
                 }
                 ("map", [v, body]) => {
                     let v = self.eval(*v, frame, d)?;
@@ -1016,6 +1094,80 @@ mod tests {
         assert_eq!(run("let(q,8,q); q"), Err(TYPE.into()));
         for expr in ["let(data,2,7)", "let(x,1,1)", "let(1,2,3)"] {
             assert_eq!(run(expr), Err(BINDING.into()));
+        }
+    }
+
+    #[test]
+    fn bounded_ranges_exclude_stop_and_keep_the_same_cell_limits() {
+        assert_eq!(json::stringify(&run("range(1,4)").unwrap()), "[1,2,3]");
+        assert_eq!(json::stringify(&run("range(4,4)").unwrap()), "[]");
+        assert_eq!(run("sum(range(1,512))").unwrap().as_i64(), Some(130816));
+        assert_eq!(run("len(range(0,2048))").unwrap().as_i64(), Some(2048));
+        assert_eq!(run("map(range(128),range(1,1024))"), Err(CELL_LIMIT.into()));
+        for expr in ["range(1,0)", "range(-1,4)", "range(0,2049)", "range(0,[])"] {
+            assert_eq!(run(expr), Err(RANGE_BOUNDS.into()));
+        }
+        assert_eq!(trusted_hint(Some(RANGE_BOUNDS)), Some(RANGE_BOUNDS));
+    }
+
+    #[test]
+    fn vector_recurrence_advises_one_cell_only_on_nested_map_overflow() {
+        assert_eq!(
+            run("foldmap([1],zeros(512),map(range(512),k,k))"),
+            Err(VECTOR_LIMIT.into())
+        );
+        assert_eq!(
+            json::stringify(&run("foldmap([1],zeros(2),map([3],k,k+i))").unwrap()),
+            "[[3],[4]]"
+        );
+        assert_eq!(
+            run("foldmap([1],zeros(1),map([1],k,k/0))"),
+            Err(MATH.into())
+        );
+        assert_eq!(trusted_hint(Some(VECTOR_LIMIT)), Some(VECTOR_LIMIT));
+    }
+
+    #[test]
+    fn named_map_preserves_outer_frame_and_restores_bindings() {
+        for (expr, expected) in [
+            ("map([2,4,3],sum(map([3,4],b,if(b==x,1,0))))", "[0,1,1]"),
+            ("fold([3,5],1,sum(map([2],n,n+x+i+acc)))", "14"),
+            ("b=9; [map([2],b,sum(map([3],b,b))+b),b]", "[[5],9]"),
+            ("map([],item,1/0)", "[]"),
+        ] {
+            assert_eq!(json::stringify(&run(expr).unwrap()), expected);
+        }
+        assert_eq!(run("map([1],v,v);v"), Err(TYPE.into()));
+        assert_eq!(
+            run("map(range(512),v,sum(range(512)))"),
+            Err(CELL_LIMIT.into())
+        );
+    }
+
+    #[test]
+    fn unbound_iteration_variables_get_a_fixed_hint_without_echoing_names() {
+        for expr in [
+            "fold(range(3),zeros(3),set(acc,row,acc[row]+1))",
+            "foldmap([[1,2]],zeros(2),acc[i]+private_label[i])",
+        ] {
+            assert_eq!(run(expr), Err(UNBOUND_IN_LOOP.into()));
+        }
+        let good = run("fold(range(3),zeros(3),let(row,x,set(acc,row,acc[row]+1)))").unwrap();
+        assert_eq!(json::stringify(&good), "[1,1,1]");
+        assert_eq!(trusted_hint(Some(UNBOUND_IN_LOOP)), Some(UNBOUND_IN_LOOP));
+        assert_eq!(trusted_hint(Some("Unbound variable private_label")), None);
+    }
+
+    #[test]
+    fn calculation_retries_offer_bounded_hints() {
+        for key in ["data", "x", "i", "acc", "0", "b+1"] {
+            assert_eq!(run(&format!("map([],{key},0)")), Err(MAP_BINDING.into()));
+        }
+        assert_eq!(run("floor(-3/2)"), Err(FLOOR.into()));
+        let args = json::parse(r#"{"expr":"SELECT 1","path":""}"#).unwrap();
+        assert_eq!(arguments(&args), Err(EMPTY_PATH));
+        for hint in [MAP_BINDING, FLOOR, EMPTY_PATH] {
+            assert_eq!(trusted_hint(Some(hint)), Some(hint));
         }
     }
 

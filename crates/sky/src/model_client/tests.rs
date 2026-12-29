@@ -409,7 +409,13 @@ fn test_chat_body_byte_identical_to_object_graph_path() {
             None,
         ),
     ] {
-        for max_tokens in [1u64, 4096, 12000] {
+        for max_tokens in [
+            1u64,
+            4096,
+            12000,
+            DEFAULT_MAX_OUTPUT_TOKENS,
+            MAX_OUTPUT_TOKENS_CEILING,
+        ] {
             let legacy =
                 legacy_chat_body("test-model/x-y:z", &messages, &tools, max_tokens, effort);
             let mut direct = String::new();

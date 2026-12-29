@@ -30,7 +30,8 @@ class TaskPeer(Model):
             text = "\ufeff\n"
             if self.server.mode == "work":
                 # This provider never calls read. Its only source is the first request.
-                marker = re.search(r"REFERENCE-\d+", messages[-1]["content"])[0]
+                task = next(m["content"] for m in reversed(messages) if m["role"] == "user")
+                marker = re.search(r"REFERENCE-\d+", task)[0]
                 text = f"\ufeff# {marker}\n"
             return "write" if "write" in tools else "code_write", {"path": report, "content": text}
         if turn == 1:
@@ -87,7 +88,24 @@ def exercise(binary, root, peer):
             result = cli(*run, *flags, expected=code, stdin=stdin)
             check_status(result, status)
             first = peer.requests[0]
-            assert first[-1] == {"role": "user", "content": task}
+            # Standalone prefill appends a read after the task. The selected
+            # text must still follow the contract verbatim, exactly once.
+            assert [m["role"] for m in first[:3]] == ["system", "user", "user"]
+            assert first[2] == {"role": "user", "content": task}
+            if source == "user":
+                assistant, reply = first[3:]
+                assert assistant["role"] == "assistant" and assistant["content"] is None
+                call, = assistant["tool_calls"]
+                assert call["id"] == reply["tool_call_id"] == "sky_controller_prefill_0"
+                assert call["function"]["name"] == "read"
+                assert json.loads(call["function"]["arguments"]) == {"path": "answer.md"}
+                assert reply["role"] == "tool"
+                header, text = reply["content"].split("\n", 1)
+                assert json.loads(header) == {"ok": True, "path": "answer.md", "truncated": False}
+                assert text == "1: OK"
+            else:
+                # The required task file exceeds the automatic read budget.
+                assert len(first) == 3
             contract = json.loads(first[1]["content"].removeprefix("Task contract data:\n"))
             assert "TASK.md" in contract["inputs"] and contract["requirements"][0]["source"] == source
             assert "TASK.md" not in first[0]["content"] and "ARCHIVED-EXCLUDE-ME" not in json.dumps(first)

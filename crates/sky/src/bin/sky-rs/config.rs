@@ -140,6 +140,10 @@ impl ConfigFile {
     }
 
     pub fn to_json_value(&self) -> JsonValue {
+        self.worker_json(false)
+    }
+
+    fn worker_json(&self, prefix_requested: bool) -> JsonValue {
         let mut value = obj(vec![
             ("base_url", s(self.base_url.clone())),
             ("model", s(self.model.clone())),
@@ -150,8 +154,17 @@ impl ConfigFile {
                 "economy",
                 obj(vec![
                     ("selective_inputs", JsonValue::Bool(true)),
-                    ("prefill_sources", JsonValue::Bool(false)),
+                    (
+                        "prefill_sources",
+                        JsonValue::Bool(cfg!(feature = "standalone-client") && !prefix_requested),
+                    ),
                     ("prefill_references", JsonValue::Bool(false)),
+                    ("lazy_tools", JsonValue::Bool(true)),
+                    ("compact_inputs", JsonValue::Bool(true)),
+                    // Keep age-based history masking opt-in. Replacing an old tool
+                    // result breaks the cached prefix without freeing canonical space.
+                    // The loop still compacts history at the context budget.
+                    ("brief", JsonValue::Bool(true)),
                 ]),
             ),
         ]);
@@ -162,7 +175,10 @@ impl ConfigFile {
     }
 
     pub fn text(&self) -> String {
-        sky::json::stringify(&self.to_json_value())
+        // An explicit prefix selects the existing single-file path. Do not
+        // pre-read a different file if that path is outside this task's scope.
+        // Leave the saved setup independent of the current session.
+        sky::json::stringify(&self.worker_json(std::env::var_os("SKY_PREFIX_READ").is_some()))
     }
 }
 
@@ -374,12 +390,8 @@ pub(super) fn create_config(opts: &Opts) -> Result<ConfigFile, String> {
             opts.one("reasoning-effort").unwrap_or("high").to_string(),
         )
     };
-    // The output ceiling is what a single model response may spend. A reasoning
-    // model charges its thinking against this same budget, so a low default
-    // silently starves tasks that need to emit a large file: the reply is cut at
-    // `finish_reason: length` and the run ends as OUTPUT_LIMIT even though the
-    // model was producing valid work. Keep the historical default but let an
-    // operator raise it, bounded by the same ceiling the config parser enforces.
+    // Apply the default only when creating a configuration. Existing limits
+    // (including an explicit 12000) remain authoritative across upgrades.
     let max_output_tokens = match opts.one("max-output-tokens") {
         Some(text) => {
             let value: u64 = text
@@ -393,7 +405,7 @@ pub(super) fn create_config(opts: &Opts) -> Result<ConfigFile, String> {
             }
             value
         }
-        None => 12000,
+        None => sky::model_client::DEFAULT_MAX_OUTPUT_TOKENS,
     };
     let turn_seconds = match opts.one("model-turn-seconds") {
         Some(_) if !opts.flag("chatgpt") => {
@@ -749,18 +761,6 @@ fn setup_with_catalog(
 
     let engine_name = container.unwrap_or(if native { "native_macos" } else { "host" });
     let engine_doc = if let Some(kind) = container {
-        let binary = engine::find_executable(if cfg!(windows) {
-            if kind == "docker" {
-                "docker.exe"
-            } else {
-                "podman.exe"
-            }
-        } else {
-            kind
-        })
-        .ok_or("Container CLI not installed")?
-        .canonicalize()
-        .map_err(|e| e.to_string())?;
         let endpoint = opts
             .one("engine-endpoint")
             .or_else(|| {
@@ -773,6 +773,13 @@ fn setup_with_catalog(
                 }
             })
             .ok_or("Specify --engine-endpoint unix:///absolute/path/to/local/socket")?;
+        let binary = match sky::container_engine::wsl_launcher(kind, endpoint)? {
+            Some(system_wsl) => system_wsl,
+            None => engine::find_executable(kind)
+                .ok_or("Container CLI not installed")?
+                .canonicalize()
+                .map_err(|e| e.to_string())?,
+        };
         let image = opts
             .one("image")
             .ok_or("Container setup requires --image repository@sha256:digest")?;
@@ -875,7 +882,7 @@ fn setup_with_catalog(
         return Err(err);
     }
 
-    Ok(obj(vec![
+    let mut result = obj(vec![
         ("ok", JsonValue::Bool(true)),
         ("version", s(VERSION)),
         ("configured", JsonValue::Bool(true)),
@@ -888,7 +895,15 @@ fn setup_with_catalog(
             JsonValue::Bool(container == Some("docker")),
         ),
         ("credentials_saved", JsonValue::Bool(saved)),
-    ]))
+    ]);
+    if let Some(name) = engine_doc
+        .get("endpoint")
+        .and_then(JsonValue::as_str)
+        .and_then(|v| v.strip_prefix("wsl://"))
+    {
+        util::set_field(&mut result, "wsl_distribution", s(name));
+    }
+    Ok(result)
 }
 
 pub(super) fn report_run_disk(out: &mut JsonValue, free: Option<u64>) -> bool {
@@ -1001,7 +1016,7 @@ pub fn doctor(base: &Path, opts: &Opts) -> Result<(JsonValue, i32), String> {
         Some(proj) => engine::resolve_oci_profile(base, proj)?,
         None => base.join("runtime/engine.json"),
     };
-    let resolved_image = engine::profile_image_id(&oci_profile);
+    let (resolved_image, distro) = engine::profile_details(&oci_profile).unwrap_or_default();
     let project_images = engine::project_bindings(base)?;
     let controller = config.provider_name == "controller";
     let agent = config.provider_name == "antigravity";
@@ -1061,6 +1076,10 @@ pub fn doctor(base: &Path, opts: &Opts) -> Result<(JsonValue, i32), String> {
     }
     let mut ok = report_run_disk(&mut out, util::available_space(base).ok());
     let selected = installed.as_deref().unwrap_or("");
+    if let Some(name) = &distro {
+        util::set_field(&mut out, "wsl_distribution", s(name));
+        util::set_field(&mut out, "docker_available", JsonValue::Bool(false));
+    }
     if cfg!(windows) && agent && selected == "host" {
         // No interpreter or external program is allowed for acceptance.
         util::set_field(&mut out, "check_mode", s("builtin_only"));
@@ -1074,6 +1093,9 @@ pub fn doctor(base: &Path, opts: &Opts) -> Result<(JsonValue, i32), String> {
         ok = false;
         util::set_field(&mut out, "engine_error", s(error));
     } else if matches!(selected, "podman" | "docker") {
+        if distro.is_some() {
+            util::set_field(&mut out, "docker_available", JsonValue::Bool(true));
+        }
         util::set_field(
             &mut out,
             "container_cleanup_verified",
@@ -1224,6 +1246,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn output_budget_defaults_only_on_new_setup_and_respects_explicit_limits() {
+        let mut opts = Opts::default();
+        opts.values.insert("model".into(), vec!["fixture".into()]);
+        let default = create_config(&opts).unwrap().max_output_tokens;
+        assert_eq!(default, 24_000);
+        assert!(super::super::help_text("setup").contains(&format!("default {default},")));
+        for limit in [
+            1,
+            12_000,
+            32_000,
+            sky::model_client::MAX_OUTPUT_TOKENS_CEILING,
+        ] {
+            opts.values
+                .insert("max-output-tokens".into(), vec![limit.to_string()]);
+            assert_eq!(create_config(&opts).unwrap().max_output_tokens, limit);
+        }
+        for invalid in ["0", "64001", "-1"] {
+            opts.values
+                .insert("max-output-tokens".into(), vec![invalid.into()]);
+            assert!(create_config(&opts).is_err());
+        }
+    }
+
+    #[test]
     fn run_disk_report_matches_admission_including_unknown_space() {
         let minimum = sky::admission::MIN_RUN_DISK_BYTES;
         for (free, ready) in [
@@ -1296,6 +1342,49 @@ mod tests {
         let mut opts = Opts::default();
         opts.flags.insert("chatgpt".into());
         assert!(create_config(&opts).unwrap().chatgpt);
+    }
+
+    #[test]
+    fn generated_worker_preserves_prior_tool_results_until_compaction() {
+        let mut opts = Opts::default();
+        opts.values.insert("model".into(), vec!["m".into()]);
+        opts.values
+            .insert("base-url".into(), vec!["http://127.0.0.1:1/v1".into()]);
+        let config = create_config(&opts).unwrap();
+        for prefix_requested in [false, true] {
+            let worker = config.worker_json(prefix_requested);
+            let economy = worker.get("economy").unwrap();
+            assert!(economy.get("history_keep_turns").is_none());
+        }
+    }
+
+    #[test]
+    fn generated_prefill_is_enabled_only_for_the_standalone_client() {
+        let mut opts = Opts::default();
+        opts.values.insert("model".into(), vec!["m".into()]);
+        opts.values
+            .insert("base-url".into(), vec!["http://127.0.0.1:1/v1".into()]);
+        let config = create_config(&opts).unwrap();
+        let value = config.to_json_value();
+        assert_eq!(
+            value
+                .get("economy")
+                .and_then(|v| v.get("prefill_sources"))
+                .and_then(JsonValue::as_bool),
+            Some(cfg!(feature = "standalone-client"))
+        );
+        let worker = sky::json::parse(&config.text()).unwrap();
+        assert_eq!(
+            worker
+                .get("economy")
+                .and_then(|v| v.get("prefill_sources"))
+                .and_then(JsonValue::as_bool),
+            Some(
+                cfg!(feature = "standalone-client")
+                    && std::env::var_os("SKY_PREFIX_READ").is_none()
+            )
+        );
+        sky::model_client::Config::parse(&config.text()).unwrap();
     }
 
     #[test]

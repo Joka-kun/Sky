@@ -4,7 +4,7 @@
 
 use super::*;
 
-const SELECTIVE_INPUT_GUIDANCE: &str = "\nThe task contract inputs list readable permissions, not a required reading list. Follow the supplied task specification and choose the relevant source files, tests and referenced specifications. Batch only reads whose relevance is already established. A path being listed as readable is not by itself a reason to read it.";
+const SELECTIVE_INPUT_GUIDANCE: &str = "\nThe task contract inputs list readable permissions, not a required reading list. Follow the supplied task specification. Batch only relevant sources, tests and referenced specs.";
 const MAX_INLINE_INPUT_BYTES: usize = 16_384;
 
 // Keep the caller's original message, including its position and whitespace.
@@ -26,6 +26,34 @@ fn scoped_goal(draft: &crate::sealed::Draft, history: &[JsonValue]) -> Option<St
     }
     let suffix = draft.goal.strip_prefix(&requirement.text)?;
     (suffix.is_empty() || suffix.starts_with('\n')).then(|| format!("{USER_TASK}{suffix}"))
+}
+
+fn multi_file_implementation(draft: &crate::sealed::Draft) -> bool {
+    draft.write_scope.len() > 1
+        && draft.write_scope.iter().any(|name| {
+            matches!(
+                name.rsplit_once('.').map(|(_, ext)| ext),
+                Some(
+                    "rs" | "py"
+                        | "js"
+                        | "ts"
+                        | "jsx"
+                        | "tsx"
+                        | "go"
+                        | "java"
+                        | "c"
+                        | "cpp"
+                        | "cs"
+                        | "rb"
+                        | "swift"
+                        | "kt"
+                )
+            )
+        })
+}
+
+pub(super) fn broad_implementation(draft: &crate::sealed::Draft) -> bool {
+    draft.inputs.len() >= 12 && multi_file_implementation(draft) && table_task(draft).is_none()
 }
 
 const EVIDENCE_GUIDANCE: &str = concat!(
@@ -322,9 +350,12 @@ pub(super) fn compile_briefing_messages(
     );
 
     let mut system_instructions = system_instructions.to_string();
-    // Operator-selected prompt intervention. Read permissions do not require exhaustive reads.
+    // For broad code tasks and explicit opt-in, read permissions do not require exhaustive reads.
     // This changes no grants, freshness checks, tool budgets, verifier or delivery path.
-    let selective_inputs = economy.selective_inputs
+    let implementation = multi_file_implementation(draft);
+    let broad = broad_implementation(draft);
+    let selective_inputs = broad
+        || economy.selective_inputs
         || std::env::var("SKY_STUDY_SELECTIVE_INPUTS").ok().as_deref() == Some("1");
     if selective_inputs {
         system_instructions.push_str(SELECTIVE_INPUT_GUIDANCE);
@@ -388,30 +419,53 @@ pub(super) fn compile_briefing_messages(
             .all(|path| !draft.inputs.contains(path))
     {
         system_instructions.push_str("\nNo write target appears in the input list. For a requested new file, use code_change create directly. Do not spend a read on a file known to be missing. If it already exists, read it before editing.");
+    } else if !bounded_inputs
+        && !grouped_inputs
+        && draft
+            .write_scope
+            .iter()
+            .any(|path| !draft.inputs.contains(path))
+    {
+        system_instructions.push_str("\nFor a requested new file listed only in write_scope, call code_change create directly. Do not batch speculative reads of new paths with existing inputs. If a target already exists, read it before editing.");
     }
-    if table_task.is_none()
+    // A prose spec for a multi-file implementation often contains examples.
+    // Keep the computation manual available on demand, out of the default plan.
+    if broad {
+        system_instructions.push_str("\nFor a change in a large repository, follow the task's entry points. Locate exact symbols with code_search, then read the enclosing functions. The write scope lists permitted paths. Focus on the smallest set needed to meet every requirement. Once a defect is clear, implement that fix before exploring the next one. Use code_verify to check changes. Reopen source only for a specific missing fact or a stale read. Honor explicit coverage requirements.");
+    } else if implementation && table_task.is_none() {
+        system_instructions.push_str("\nFor multi-file implementations, read the spec and key interfaces, then write a working first part early. Implement the general algorithm in the target language. Use small edits and bounded reads for missing definitions. Avoid planning the whole solution in one response. Reserve time for requested tests, docs and verification.");
+    } else if table_task.is_none()
         && draft
             .inputs
             .iter()
             .any(|p| p.ends_with(".md") || p.ends_with(".txt") || p.ends_with(".json"))
     {
-        system_instructions.push_str(concat!(
+        // As in Turbo, keep the initial hint short. The optional tool's
+        // schema already carries formula syntax, type rules and examples.
+        if economy.brief && economy.lazy_tools {
+            system_instructions.push_str("\nFor JSON array calculations, load code_compute via code_tools. Use the original path (including a final array in .md/.txt), even for partial previews. Use the computed result. Use foldmap for dynamic programming.");
+        } else {
+            system_instructions.push_str(concat!(
             "\nWhen the answer requires calculations over a JSON array, use code_compute on the original granted path before writing. ",
             "It reads the final JSON array in a .md or .txt brief directly, even beyond a truncated preview. ",
             "For flat objects use a SQLite SELECT over data. JSON null is SQL NULL, booleans are 0/1 and rowid is input order. ",
-            "For lists use integer formulas on data. Nested map rebinds x and i, so save outer values with let(name,x,body). ",
+            "For lists use integer formulas on data. map(list,expr) rebinds x and i. Use map(list,name,expr) to preserve them. ",
             "For dynamic programming use foldmap(rows,initial_vector,cell_expression) instead of enumerating subsets. ",
             "Each row x updates every index i simultaneously from previous vector acc. Include index zero when sizing the state. ",
             "For example foldmap(data,zeros(3),acc[i]+x[i]) sums three columns. range(n) is limited to 2048. ",
             "Use the actual tool result, not a mental estimate."
         ));
+        }
     }
     if draft.write_scope.iter().any(|path| path.ends_with(".gltf")) {
         system_instructions.push_str("\nFor a new glTF transform animation, use code_change action gltf_track on the current scene. ");
         system_instructions.push_str(crate::gltf_track::FORM);
         system_instructions.push_str("\nFor 3D rotations code_compute supports orient3([forward xyz],[up xyz]) and rotate3([quaternion xyzw],[vector xyz]), expressed in the same frame. When creating embedded float buffers, code_compute expr pack_f32le([numbers]) returns exact little-endian base64 and byte_length. Copy both into the data URI and buffer declaration.");
     }
-    system_instructions.push_str("\nFor multi-step numerical results, verify the value with code_compute or an independent calculation before writing. For fractional or trigonometric math use a SQLite SELECT without a path. Test the requested property from the proposed values, independently of the formula used to generate them. Batch the first read of existing files you will change, even empty ones, with relevant input reads.");
+    if !implementation || table_task.is_some() {
+        system_instructions.push_str("\nFor multi-step numerical results, verify the value with code_compute or an independent calculation before writing. For fractional or trigonometric math use a SQLite SELECT without a path. Test the requested property from the proposed values, independently of the formula used to generate them.");
+    }
+    system_instructions.push_str("\nBatch the first read of existing files you will change, even empty ones, with relevant input reads.");
     #[cfg(feature = "study-post-write-receipt")]
     {
         system_instructions = system_instructions.replace(

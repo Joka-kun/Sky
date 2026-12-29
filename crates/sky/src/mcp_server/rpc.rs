@@ -69,6 +69,10 @@ pub fn read_frame(reader: &mut impl BufRead) -> io::Result<Option<Frame>> {
     if n == 0 {
         return Ok(None);
     }
+    if n > MAX_MESSAGE_BYTES && !bytes.ends_with(b"\n") {
+        // Drop the rest of this line without buffering it or parsing a second frame.
+        reader.skip_until(b'\n')?;
+    }
     Ok(Some(Frame {
         oversized: bytes.len() > MAX_MESSAGE_BYTES,
         bytes,

@@ -1,6 +1,6 @@
 # Sky CI on owned machines
 
-For the shipped v5 Beta, see [the build run](https://github.com/teo-nex/Sky/actions/runs/49277199666) and [qualification by platform](PLATFORMS.md). When preparing a v5 change, check that the integration head contains the release tag. The [development guide](DEVELOPMENT.ru.md) gives the command.
+See the [Sky 6 release](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.6.0.0) and [platform checks](PLATFORMS.md). Before choosing a base, check that the integration head contains the release tag. The [development guide](DEVELOPMENT.ru.md) gives the command.
 
 ## Integration workflow
 
@@ -17,7 +17,8 @@ runs only one matrix at a time and uses the latest integration head on its
 next poll. Access to the GitHub account stays on the coordinator.
 
 Each runner uses the repository lockfile and the standalone features, runs the
-Rust tests, builds the native archive and verifies installation. The installed
+Rust tests, checks hooks, skill registration and telemetry controls in temporary
+profiles, builds the native archive and verifies installation. The installed
 smoke exercises doctor, Codex MCP registration, project policy, delegation and
 cancellation against a loopback model fixture. macOS uses the native sandbox.
 Windows and Linux use a pinned local Docker image with Python. Each run stores

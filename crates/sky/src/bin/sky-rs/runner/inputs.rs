@@ -32,6 +32,9 @@ pub(crate) fn parse_max_context_bytes(opts: &Opts) -> Result<u64, String> {
 
 const FOCUSED_EDIT_GUIDANCE: &str = "Work efficiently: locate the faulty code, read only the lines needed for the minimal edit, and batch that edit with code_verify(complete:true) in the same turn. Do not inspect unrelated files. Keep reasoning brief.";
 
+const SCOPED_BATCH_GUIDANCE: &str =
+    "Batch the final edit or write with code_verify(complete:true) in the same turn.";
+
 pub(super) fn append_edit_limits(goal: &mut String, limit: Option<usize>) {
     let Some(limit) = limit else {
         return;
@@ -42,6 +45,18 @@ pub(super) fn append_edit_limits(goal: &mut String, limit: Option<usize>) {
     ));
     goal.push('\n');
     goal.push_str(FOCUSED_EDIT_GUIDANCE);
+}
+
+pub(super) fn append_scoped_batch_guidance(
+    goal: &mut String,
+    scoped: bool,
+    writable_count: usize,
+    limit: Option<usize>,
+) {
+    if scoped && limit.is_none() && (1..=2).contains(&writable_count) {
+        goal.push('\n');
+        goal.push_str(SCOPED_BATCH_GUIDANCE);
+    }
 }
 
 pub(super) fn decode_task_stdin(bytes: &[u8]) -> Result<String, String> {
@@ -259,12 +274,7 @@ impl Plan {
         if checks.is_empty() {
             return Err("--check is required".into());
         }
-        if checks.len() > selection::MAX_CHECKS {
-            return Err(format!(
-                "Declare 1-{} acceptance checks",
-                selection::MAX_CHECKS
-            ));
-        }
+        sky::admission::validate_check_count(checks.len())?;
         let build_files = opts.all("include-build-file");
         let pinned = parse_pinned(
             opts.one("pinned-check-inputs").unwrap_or("{}"),
@@ -283,17 +293,23 @@ impl Plan {
             .collect();
         reads.extend(private);
         let input_names = scoped_names(opts, &reads, &writes, task_file, &pinned, scoped)?;
-        let selection = selection::select_with(
+        let mut selection = selection::select_for_task(
             &project,
             input_names.as_deref(),
+            &writes,
             opts.flag("exclude-media"),
             &build_files,
         )?;
+        selection.track_work_inputs = opts.one("workspace-report").is_some();
         let scope = selection::validate_scope(&project, &selection, &writes, &creates, scoped)?;
 
         let commands: Vec<Vec<String>> = checks
             .iter()
-            .map(|check| parse_acceptance_check(check))
+            .enumerate()
+            .map(|(index, check)| {
+                parse_acceptance_check(check)
+                    .map_err(|error| sky::admission::check_error(index, error))
+            })
             .collect::<Result<_, _>>()?;
         if engine == Engine::Host {
             // Windows can check a candidate without running any user command.
@@ -332,6 +348,7 @@ impl Plan {
             }
         };
         append_edit_limits(&mut goal, max_changed_files);
+        append_scoped_batch_guidance(&mut goal, scoped, scope.writable.len(), max_changed_files);
         if config.provider_name == "antigravity"
             && check_only
                 .iter()

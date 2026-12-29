@@ -72,6 +72,12 @@ pub fn parse_command(text: &str) -> Result<Vec<String>, String> {
         return Err("Check must be a bounded argv command".into());
     }
     let bin = &mut argv[0];
+    if bin.contains('=') {
+        return Err(
+            "Checks run without a shell. Start with the executable, without a VAR=value prefix."
+                .into(),
+        );
+    }
     if bin.is_empty()
         || bin.contains('/')
         || bin.contains('\\')
@@ -85,4 +91,17 @@ pub fn parse_command(text: &str) -> Result<Vec<String>, String> {
         *bin = "python3".to_string();
     }
     Ok(argv)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distinguishes_environment_prefixes_from_arguments() {
+        let error = parse_command("MODE=test cargo test").unwrap_err();
+        assert!(error.contains("VAR=value"));
+        assert!(!error.contains("MODE"));
+        assert_eq!(parse_command("go test -run=Lex").unwrap()[2], "-run=Lex");
+    }
 }

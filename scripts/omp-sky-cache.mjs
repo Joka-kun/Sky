@@ -32,7 +32,8 @@ async function completed(response) {
   const reader = response.clone().body?.getReader();
   if (!reader) return false;
   const decoder = new TextDecoder();
-  let bytes = 0, pending = "";
+  let bytes = 0, pending = "", afterCR = false;
+  const data = [];
   const timer = setTimeout(() => { reader.cancel().catch(() => {}); }, 90_000);
   timer.unref?.();
   try {
@@ -43,14 +44,27 @@ async function completed(response) {
       if (bytes > 2_000_000) return false;
       pending += decoder.decode(value, { stream: true });
       let newline;
-      while ((newline = pending.indexOf("\n")) !== -1) {
-        const line = pending.slice(0, newline).trimEnd();
+      while ((newline = pending.search(/[\r\n]/)) !== -1) {
+        const line = pending.slice(0, newline);
+        const cr = pending[newline] === "\r";
         pending = pending.slice(newline + 1);
-        if (!line.startsWith("data:")) continue;
+        // A CRLF split across chunks still ends just one line.
+        const pairedLF = afterCR && !cr && !line;
+        afterCR = cr;
+        if (pairedLF) continue;
+        if (line) {
+          if (line === "data") data.push("");
+          else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+          continue;
+        }
+        // Dispatch only on an empty line. EOF never commits a pending event.
+        if (!data.length) continue;
+        const payload = data.join("\n");
+        data.length = 0;
         let event;
-        try { event = JSON.parse(line.slice(5)); } catch { continue; }
-        if (event.type === "response.completed") return event.response?.status === "completed";
-        if (["response.failed", "response.incomplete", "error"].includes(event.type)) return false;
+        try { event = JSON.parse(payload); } catch { continue; }
+        if (event?.type === "response.completed") return event.response?.status === "completed";
+        if (["response.failed", "response.incomplete", "error"].includes(event?.type)) return false;
       }
     }
   } finally {
@@ -69,7 +83,16 @@ export function wrapSkyFetch(original, base, allowedModel, prepare = body => bod
       return original(input, init);
     }
     let body;
-    try { body = JSON.parse(init.body); } catch { return original(input, init); }
+    // Re-encoding an unsafe integer can silently change tool arguments or schemas.
+    try {
+      body = JSON.parse(init.body, (_key, value) => {
+        if (typeof value === "number" && (!Number.isFinite(value) ||
+            (Number.isInteger(value) && !Number.isSafeInteger(value)))) {
+          throw new RangeError("Cannot safely rewrite this request");
+        }
+        return value;
+      });
+    } catch { return original(input, init); }
     if (body?.model !== allowedModel || !Array.isArray(body.input) || !Array.isArray(body.tools) ||
         !body.tools.length || body.stream !== true || body.previous_response_id || body.conversation ||
         body.store === true || body.background || body.input.some(item => item?.type === "item_reference")) {
@@ -97,7 +120,7 @@ export function wrapSkyFetch(original, base, allowedModel, prepare = body => bod
     const old = s.previous;
     s.previous = undefined;
     const heads = body.input.map(item => hash(JSON.stringify(item)));
-    const contract = hash(JSON.stringify([body.instructions, body.tools, body.tool_choice, body.model]));
+    const contract = hash(JSON.stringify([body.instructions, body.tools, body.tool_choice, body.model, body.reasoning]));
     const appended = old && old.contract === contract && old.until > now &&
       heads.length > old.heads.length && old.heads.every((h,i) => h === heads[i]) &&
       body.input.slice(old.heads.length).every(item =>

@@ -18,6 +18,21 @@ fn command(base: &Path) -> Result<String, String> {
         if exe.contains(['%', '!', '"', '$', '`']) {
             return Err("Unsupported shell character in Windows executable path".into());
         }
+        // cmd.exe cannot launch a quoted verbatim drive path. Shorten only
+        // the shell command, and only if it resolves to the same executable.
+        let exe = if let Some(plain) = exe.strip_prefix(r"\\?\") {
+            let plain_path = Path::new(plain);
+            if !matches!(plain_path.components().next(), Some(std::path::Component::Prefix(p))
+                if matches!(p.kind(), std::path::Prefix::Disk(_)))
+                || !plain_path.is_absolute()
+                || plain_path.canonicalize().map_err(|e| e.to_string())? != path
+            {
+                return Err("Cannot represent this installation path in a Windows hook".into());
+            }
+            plain
+        } else {
+            exe
+        };
         Ok(format!("\"{exe}\" sky-info-hook"))
     }
     #[cfg(not(windows))]
@@ -70,6 +85,30 @@ fn without_hook(text: &str, command: &str, origin: &str) -> Option<String> {
     }
 }
 
+#[cfg(windows)]
+fn verbatim_command(command: &str) -> String {
+    command.replacen('"', r#""\\?\"#, 1)
+}
+
+// Upgrade only the exact old group in a receipted profile. An edited or
+// ambiguous hook stays untouched, including all Codex trust decisions.
+#[cfg(windows)]
+fn upgrade_command(text: &str, command: &str, origin: &str) -> Option<String> {
+    let old = verbatim_command(command);
+    let remaining = without_hook(text, &old, origin)?;
+    let group = if origin == "inline" {
+        inline_block
+    } else {
+        json::group
+    };
+    let old_group = group(&old);
+    if text.matches(&old_group).count() != 1 {
+        return None;
+    }
+    let updated = text.replacen(&old_group, &group(command), 1);
+    (without_hook(&updated, command, origin)? == remaining).then_some(updated)
+}
+
 fn read(path: &Path) -> Result<Option<String>, String> {
     util::read_operator_file(path, LIMIT)?
         .map(|(data, _)| {
@@ -107,6 +146,20 @@ fn register_inner(
         let present = original
             .and_then(|text| without_hook(text, &command, origin))
             .is_some();
+        #[cfg(windows)]
+        if !present
+            && let Some(text) = original
+            && let Some(updated) = upgrade_command(text, &command, origin)
+        {
+            util::write_operator_file(
+                path,
+                updated.as_bytes(),
+                Some(&sky::sha256::hex(text.as_bytes())),
+                LIMIT,
+                0o600,
+            )?;
+            return Ok(("registered", name));
+        }
         return Ok((if present { "registered" } else { "preserved" }, name));
     }
     let (origin, updated) = if inline {
@@ -160,10 +213,13 @@ pub(crate) fn register(base: &Path, config: &Path, receipt: &Path) -> JsonValue 
             ("status", util::s(status)),
             ("file", util::s(file)),
             ("event", util::s(EVENT)),
+            ("mode", util::s(super::mode())),
             ("trust", util::s("unchanged")),
             (
                 "next_step",
-                util::s("Review sky-info-hook in Codex /hooks or invoke $sky-info manually."),
+                util::s(
+                    "Review sky-info-hook in Codex /hooks for routing or invoke $sky manually.",
+                ),
             ),
         ]),
         Err(error) => {
@@ -186,7 +242,11 @@ pub(crate) fn detach(base: &Path, config: &Path, record: &JsonValue) -> Result<(
     let Some(text) = read(path)? else {
         return Ok(());
     };
-    let Some(updated) = without_hook(&text, &command(base)?, origin) else {
+    let cmd = command(base)?;
+    let updated = without_hook(&text, &cmd, origin);
+    #[cfg(windows)]
+    let updated = updated.or_else(|| without_hook(&text, &verbatim_command(&cmd), origin));
+    let Some(updated) = updated else {
         return Ok(());
     };
     let expected = sky::sha256::hex(text.as_bytes());

@@ -57,6 +57,7 @@ def main():
     if args.reasoning_only:
         assert not args.heartbeat and not args.denied_read_recovery
         scenarios = {'reasoning_once':['reasoning_only','read','stop'],
+                     'reasoning_pressure':['reasoning_only','read','stop'],
                      'reasoning_twice':['reasoning_only','reasoning_only','read','stop'],
                      'reasoning_third':['reasoning_only','reasoning_only','reasoning_only'],
                      'reasoning_with_text':['reasoning_text','read','stop']}
@@ -96,6 +97,11 @@ def main():
                        timeout_ms=30000, cancelled=name == 'pre_cancel')
         if name in ('one_turn_budget', 'two_turn_budget'):
             request['limits']['max_turns'] = 1 if name == 'one_turn_budget' else 2
+        if name == 'reasoning_pressure':
+            assert first_context_length is not None
+            # The normal 16 KiB tail cannot fit. A short tail, feedback and
+            # a real read still fit in the original history budget.
+            request['limits']['max_context_bytes'] = first_context_length + 6000
         if name == 'context_limit':
             assert first_context_length is not None
             # Different task IDs are not sent to the model. The briefing is identical.
@@ -160,6 +166,8 @@ def main():
                     finish = 'length'
                     message['content'] = '' if action == 'reasoning_only' else 'Authentic partial text.'
                     message['reasoning_content'] = 'AUTHENTIC_SCRIPTED_REASONING_ONLY'
+                    if name == 'reasoning_pressure':
+                        message['reasoning_content'] = 'длинный фрагмент ' * 500 + message['reasoning_content']
                 if calls:
                     message['tool_calls'] = calls
                     if action != 'incomplete_tool':
@@ -246,15 +254,20 @@ def main():
         if args.reasoning_only:
             for payload in received[1:]:
                 retained=[m for m in payload['messages'] if m.get('role')=='assistant'
-                          and m.get('reasoning_content')=='AUTHENTIC_SCRIPTED_REASONING_ONLY']
+                          and m.get('reasoning_content', '').endswith('AUTHENTIC_SCRIPTED_REASONING_ONLY')]
                 assert retained, 'AUTHENTIC_REASONING_MISSING'
                 for m in retained:
                     assert m['content'] == ('Authentic partial text.' if name=='reasoning_with_text' else None), 'REASONING_ONLY_CONTENT_WAS_DROPPABLE_EMPTY_STRING'
                     assert not m.get('tool_calls')
+                    if name == 'reasoning_pressure':
+                        assert m['reasoning_content'].startswith('[earlier reasoning omitted]')
+                        assert len(m['reasoning_content'].encode()) <= 1024
+                    else:
+                        assert m['reasoning_content'] == 'AUTHENTIC_SCRIPTED_REASONING_ONLY'
             assert result['tools_used']==(0 if name=='reasoning_third' else 1)
             assert len(result['turns'])==len(sequence)
             assert all(t.get('usage') for t in result['turns'])
-        if name == 'once':
+        if name in ('once', 'reasoning_once'):
             canonical = list(received[0]['messages'])
             assert canonical[0]['content'].count('- read shows a receipt header') == 1
             canonical[0] = dict(canonical[0], content=canonical[0]['content'].replace(

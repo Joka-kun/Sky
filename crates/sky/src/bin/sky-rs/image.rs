@@ -17,7 +17,7 @@ pub(super) fn inspect(
         .output()
         .map_err(|_| "Cannot inspect image")?;
     if !out.status.success() {
-        return Err("Image not installed".into());
+        return Err(sky::container_engine::image_inspection_failure(&out.stderr).into());
     }
     let text = std::str::from_utf8(&out.stdout).map_err(|_| "Invalid image inspection")?;
     let rows: JsonValue = sky::json::parse_control(text).map_err(|_| "Invalid image inspection")?;
@@ -157,6 +157,9 @@ pub fn prepare(base: &Path, opts: &Opts) -> Result<i32, String> {
     let cfg: JsonValue =
         sky::json::parse_control(&text).map_err(|_| "Invalid engine configuration")?;
     let cli = sky::container_engine::Engine::load(&cfg)?;
+    if cli.wsl_distribution().is_some() {
+        return Err("For WSL2, build the image inside the selected distribution, then use verify-image and setup --project with its immutable ID.".into());
+    }
     let image_id = cfg
         .get("image_id")
         .and_then(JsonValue::as_str)

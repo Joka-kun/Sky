@@ -14,6 +14,34 @@ pub const MAX_TOOL_ARGUMENTS_BYTES: usize = 256_000;
 pub const MAX_TOOL_ID_CHARS: usize = 128;
 pub const MAX_TOOL_NAME_CHARS: usize = 64;
 pub const MAX_TOOL_CALLS: usize = 32;
+
+/// Only fixed provider codes have a status equivalent. Never interpret messages.
+pub fn provider_error_status(code: &str) -> Option<u16> {
+    match code {
+        "invalid_api_key" => Some(401),
+        "subscription_sharing_usage_unavailable" => Some(403),
+        "rate_limit_exceeded"
+        | "insufficient_quota"
+        | "subscription_sharing_usage_limit_exceeded" => Some(429),
+        _ => None,
+    }
+}
+
+fn chat_error(error: &JsonValue) -> String {
+    // The transport succeeded with HTTP 200. Preserve the error class
+    // without reporting a synthetic upstream HTTP status.
+    match error
+        .get("code")
+        .and_then(JsonValue::as_str)
+        .and_then(provider_error_status)
+    {
+        Some(401 | 403) => crate::model_client::ERR_MODEL_AUTH_ERROR,
+        Some(429) => crate::model_client::ERR_MODEL_RATE_LIMITED,
+        _ => "MODEL_ERROR",
+    }
+    .into()
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolCall {
     pub index: u64,
@@ -77,7 +105,8 @@ impl Assembler {
             return Err("EVENT_AFTER_DONE".to_string());
         }
         if event.event.as_deref() == Some("error") {
-            return Err("MODEL_ERROR".to_string());
+            let frame = crate::json::parse_model_event(&event.data).unwrap_or(JsonValue::Null);
+            return Err(chat_error(frame.get("error").unwrap_or(&frame)));
         }
         if event.data == "[DONE]" {
             self.received_done = true;
@@ -97,10 +126,11 @@ impl Assembler {
         let obj = json
             .as_object()
             .ok_or_else(|| "ROOT_NOT_OBJECT".to_string())?;
-        for (k, _) in obj {
-            if k == "error" {
-                return Err("MODEL_ERROR".to_string());
-            }
+        if let Some(error) = json.get("error").filter(|v| **v != JsonValue::Null) {
+            return Err(chat_error(error));
+        }
+        if json.get("type").and_then(JsonValue::as_str) == Some("error") {
+            return Err(chat_error(&json));
         }
         let mut usage_val: Option<&JsonValue> = None;
         let mut choices_val: Option<&JsonValue> = None;

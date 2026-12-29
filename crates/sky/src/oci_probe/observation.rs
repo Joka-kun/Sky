@@ -265,17 +265,17 @@ impl<'root> NativeCommandSupervisor<'root> {
 
         let entry_count = self.entries.len();
 
-        for i in 0..entry_count {
-            let nonce = self.entries[i].nonce();
+        for (i, entry) in self.entries.iter().enumerate() {
+            let nonce = entry.nonce();
             if !is_valid_hex_nonce(nonce) {
                 return Err(INVALID_NATIVE_SCOPE);
             }
-            for j in (i + 1)..entry_count {
-                if nonce == self.entries[j].nonce() {
+            for other in self.entries.iter().skip(i + 1) {
+                if nonce == other.nonce() {
                     return Err(INVALID_NATIVE_SCOPE);
                 }
             }
-            if self.entries[i].command.is_none() {
+            if entry.command.is_none() {
                 return Err(INVALID_NATIVE_SCOPE);
             }
         }

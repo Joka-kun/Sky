@@ -332,6 +332,13 @@ impl Conversation {
                 // An incomplete function call cannot be executed or replayed.
                 _ if length => {}
                 Some("function_call") => {
+                    // Older gateways omit the item status. A terminal envelope
+                    // cannot make an explicitly unfinished call safe to dispatch.
+                    if let Some(status) = item.get("status")
+                        && status.as_str() != Some("completed")
+                    {
+                        return Err(502);
+                    }
                     if !is_null_missing(item, "namespace")
                         && item.get("namespace").and_then(JsonValue::as_str) != Some(NAMESPACE)
                     {
@@ -773,6 +780,10 @@ impl Conversation {
                     ),
                     ("input_tokens", number(usage.input)),
                     ("cached_input_tokens", number(usage.cached)),
+                    (
+                        "inconsistent_cache",
+                        JsonValue::Bool(usage.inconsistent_cache),
+                    ),
                     ("cache_write_tokens", number(usage.writes)),
                     ("cache_write_30m_tokens", number(usage.writes_30m)),
                     ("cache_write_12h_tokens", number(usage.writes_12h)),
@@ -915,9 +926,9 @@ impl Conversation {
                             .or_else(|| msg.get("code").and_then(JsonValue::as_str));
                         return Err(match code {
                             Some("model_cooldown") if self.loopback_responses => 429,
-                            Some("subscription_sharing_usage_limit_exceeded") => 429,
-                            Some("subscription_sharing_usage_unavailable") => 403,
-                            _ => 502,
+                            _ => code
+                                .and_then(sky::stream_turn::provider_error_status)
+                                .unwrap_or(502),
                         });
                     }
                     _ => {
@@ -974,7 +985,12 @@ mod audit_request_tests {
                 .get("max_output_tokens")
                 .is_none()
         );
-        for limit in [1, 12000] {
+        for limit in [
+            1,
+            12000,
+            sky::model_client::DEFAULT_MAX_OUTPUT_TOKENS,
+            sky::model_client::MAX_OUTPUT_TOKENS_CEILING,
+        ] {
             set(&mut req, "max_tokens", super::super::util::n(limit));
             let (out, _) = adapter.request(&req).unwrap();
             assert_eq!(out.get("max_output_tokens").unwrap().as_u64(), Some(limit));
@@ -998,6 +1014,33 @@ mod audit_request_tests {
             ),
             ("messages", JsonValue::Array(messages)),
         ])
+    }
+
+    #[test]
+    fn completed_envelope_requires_complete_tool_items_when_status_is_present() {
+        for (status, accepted) in [
+            ("", true),
+            (r#","status":"completed""#, true),
+            (r#","status":"incomplete""#, false),
+            (r#","status":"in_progress""#, false),
+            (r#","status":"failed""#, false),
+        ] {
+            let mut adapter = Conversation::default();
+            let (_, history) = adapter.request(&worker(vec![])).unwrap();
+            let result = parse(&format!(
+                r#"{{"status":"completed","output":[{{"type":"function_call","name":"read","call_id":"c","arguments":"{{}}"{status}}}]}}"#
+            ));
+            let wire = adapter.completion(&result, false, history, "fixture-secret");
+            if accepted {
+                assert!(
+                    String::from_utf8(wire.unwrap())
+                        .unwrap()
+                        .contains("tool_calls")
+                );
+            } else {
+                assert_eq!(wire.unwrap_err(), 502);
+            }
+        }
     }
 
     #[test]
@@ -1730,6 +1773,16 @@ mod audit_request_tests {
             (String::new(), 502),
             (sse(incomplete), 502),
             (sse(failure), 429),
+            (
+                sse("data: {\"type\":\"error\",\"code\":\"invalid_api_key\"}\n\n"),
+                401,
+            ),
+            (
+                sse(
+                    "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"rate_limit_exceeded\"}}}\n\n",
+                ),
+                429,
+            ),
         ] {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let url = super::super::net::parse_url(&format!(
@@ -1793,7 +1846,7 @@ mod audit_request_tests {
             assert!(!log.contains(secret));
         }
         let rows: Vec<_> = log.lines().map(parse).collect();
-        assert_eq!(rows.len(), 14);
+        assert_eq!(rows.len(), 18);
         assert_eq!(rows[0].get("previous_input_items"), Some(&JsonValue::Null));
         assert_eq!(
             rows[2].get("matching_input_items").unwrap().as_u64(),

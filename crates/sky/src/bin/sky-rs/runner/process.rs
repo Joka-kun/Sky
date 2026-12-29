@@ -139,6 +139,20 @@ pub(super) fn configured_python(base: &Path) -> Result<Option<PathBuf>, String> 
     ))
 }
 
+pub(super) fn python_for_checks(
+    base: &Path,
+    commands: &[Vec<String>],
+) -> Result<Option<PathBuf>, String> {
+    if commands
+        .iter()
+        .any(|args| args.first().is_some_and(|tool| tool == "python3"))
+    {
+        configured_python(base)
+    } else {
+        Ok(None)
+    }
+}
+
 fn spawn_worker(
     run: &Path,
     events: &Path,
@@ -222,7 +236,7 @@ fn spawn_worker(
         command.env("SKY_STANDALONE_OCI", &plan.oci_profile);
     }
     if matches!(engine, Engine::NativeMacos | Engine::Host)
-        && let Some(python) = configured_python(base)?
+        && let Some(python) = python_for_checks(base, &plan.commands)?
     {
         let variable = if engine == Engine::NativeMacos {
             "SKY_STANDALONE_PYTHON"

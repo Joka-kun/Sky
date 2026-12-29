@@ -121,7 +121,12 @@ impl NativeClient {
 // Codex filters the stdio environment. Forward names only, so neither the
 // optional prefix path nor the user's privacy preferences are persisted.
 pub(super) fn forward_codex_env(env: &mut Vec<String>) {
-    for name in ["DO_NOT_TRACK", "SKY_TELEMETRY", "SKY_PREFIX_READ"] {
+    for name in [
+        "DO_NOT_TRACK",
+        "SKY_TELEMETRY",
+        "SKY_PREFIX_READ",
+        "SKY_DELEGATION",
+    ] {
         if !env.iter().any(|key| key == name) {
             env.push(name.into());
         }
@@ -338,7 +343,11 @@ fn record_profile(
             wait_origin.map(util::s).unwrap_or(JsonValue::Null),
         ),
     ]);
-    for key in [info_skill::KEY, info_hook::KEY] {
+    for key in info_skill::ALL
+        .iter()
+        .map(|s| s.key)
+        .chain([info_hook::KEY])
+    {
         if let Some(value) = old.as_ref().and_then(|(r, _)| r.get(key)) {
             util::set_field(&mut record, key, value.clone());
         }
@@ -394,7 +403,9 @@ fn configure_profile(
         .ok_or("Invalid MCP block")?;
     let update = match sky_entry(&doc)? {
         Some(current) if matches_entry(current, wanted) => managed,
-        Some(_) => return Err("Existing Sky registration differs; merge manually".into()),
+        Some(_) => return Err(
+            "Existing Sky registration differs. To switch a managed installation, run agent-config --codex --unregister --base OLD_PREFIX, then agent-config --codex --base NEW_PREFIX. Review custom entries manually. For a different check image, use setup --project in the current installation.".into(),
+        ),
         None => {
             if let Ok(bytes) = append(managed.as_deref().unwrap_or(original), addition) {
                 Some(bytes)
@@ -446,9 +457,7 @@ pub fn configure(base: &Path, opts: &Opts) -> Result<JsonValue, String> {
         ("client_loaded", util::s("unverified")),
         (
             "prompt",
-            util::s(sky::mcp_server::codex_terminal_call(
-                "Call sky_delegate once with the absolute project, scope and focused checks. Inspect the receipt and relevant diff. Expand review only for risk, gaps or requirements. Never auto-apply.",
-            )),
+            util::s(sky::mcp_server::codex_terminal_call(&info_hook::guidance())),
         ),
     ]);
     if opts.flag("codex") {
@@ -589,7 +598,7 @@ pub fn unregister(base: &Path) -> Result<JsonValue, String> {
     )? {
         return Err("Active Sky entry changed during removal".into());
     }
-    info_skill::detach(path.parent().ok_or("Missing Codex home")?, &record);
+    info_skill::detach(base, path.parent().ok_or("Missing Codex home")?, &record);
     util::remove_operator_file(&receipt, &sky::sha256::hex(&bytes), MAX_CONFIG_BYTES)?;
     Ok(util::obj(vec![
         ("ok", JsonValue::Bool(true)),
@@ -622,7 +631,7 @@ pub fn detach(base: &Path) -> Result<(), String> {
                 created,
                 util::get_str(&record, "wait_origin"),
             )? {
-                info_skill::detach(path.parent().ok_or("Missing Codex home")?, &record);
+                info_skill::detach(base, path.parent().ok_or("Missing Codex home")?, &record);
             }
         }
     } else if base.join("config.json").is_file() {

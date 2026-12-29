@@ -15,6 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const DAY_MS: u64 = 86_400_000;
 const LIMIT: u64 = 1_000_000;
 const LOG_LIMIT: usize = 100;
+pub(super) const MAX_UPLOAD_BYTES: usize = 32_768;
 const ERRORS: &[&str] = &[
     "CANDIDATE_INVALIDATED",
     "CHECK_BACKEND_FAILED",
@@ -61,6 +62,9 @@ fn failure_code<'a>(result: &'a Value, status: &str) -> Option<&'a str> {
     let code = get_str(result, "error_code")?;
     // The local receipt keeps the precise code. The v1 relay accepts
     // a closed set of aggregate error categories.
+    if code == sky::model_loop::NATIVE_SUBPROCESS_DENIED {
+        return Some("CHECK_BACKEND_FAILED");
+    }
     if code == sky::model_loop::NO_VERIFY_PROGRESS {
         return Some("TOOL_FAILED");
     }
@@ -120,7 +124,7 @@ fn version(result: &Value) -> &str {
         .unwrap_or("other")
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Daily {
     done: u64,
     failed: u64,
@@ -129,6 +133,7 @@ struct Daily {
     handoff: u64,
     handoff_reasons: Counts,
     errors: Counts,
+    failure_stats: Option<Value>,
     cancel_sources: Counts,
     timed: u64,
     elapsed_ms: u64,
@@ -252,7 +257,7 @@ impl Daily {
     }
 
     fn json(self, day: u64, release: String) -> Value {
-        obj(vec![
+        let mut fields = vec![
             ("day", n(day)),
             ("version", s(release)),
             ("done", n(self.done)),
@@ -276,7 +281,11 @@ impl Daily {
             ("cache_requests", n(self.cache_requests)),
             ("cache_hits", n(self.cache_hits)),
             ("logs", Value::Array(self.logs)),
-        ])
+        ];
+        if let Some(stats) = self.failure_stats {
+            fields.push(("failure_stats", stats));
+        }
+        obj(fields)
     }
 }
 
@@ -335,11 +344,58 @@ fn start_ms(path: &Path, secret: Option<&str>, id: &str) -> Option<u64> {
     number(&row, "ts_ms")
 }
 
-fn load(root: &Root, id: &str) -> Option<(Value, &'static str)> {
+// Some 4.9.2 success receipts lack "status". Only a complete, matching
+// journal can disambiguate them. Never infer eligibility for an upload.
+fn legacy_success(root: &Root, id: &str, start: u64) -> Option<()> {
+    let data = root.read(&format!("{id}/events.jsonl"), 1_048_576).ok()??;
+    if !data.bytes.ends_with(b"\n") {
+        return None;
+    }
+    let mut lines = std::str::from_utf8(&data.bytes).ok()?.lines();
+    let first = parse_control(lines.next()?).ok()?;
+    if number(&first, "schema") != Some(1)
+        || get_str(&first, "event") != Some("run_start")
+        || number(&first, "ts_ms") != Some(start)
+    {
+        return None;
+    }
+    let last = parse_control(lines.next_back()?).ok()?;
+    if number(&last, "schema") != Some(1)
+        || get_str(&last, "event") != Some("run_done")
+        || number(&last, "ts_ms")? < start
+        || get_str(&last, "status") != Some("DONE")
+        || !last.get("ok")?.as_bool()?
+        || !last.get("submitted")?.as_bool()?
+        || !matches!(last.get("error_code"), None | Some(Value::Null))
+    {
+        return None;
+    }
+    for line in lines {
+        let row = parse_control(line).ok()?;
+        if number(&row, "schema") != Some(1)
+            || matches!(get_str(&row, "event")?, "run_start" | "run_done")
+        {
+            return None;
+        }
+    }
+    Some(())
+}
+
+fn load(root: &Root, id: &str, local_start: Option<u64>) -> Option<(Value, &'static str)> {
     let data = root.read(&format!("{id}/RESULT.json"), 1_048_576).ok()??;
     let result = parse_control(std::str::from_utf8(&data.bytes).ok()?).ok()?;
     if get_str(&result, "run_id") != Some(id) {
         return None;
+    }
+    if result.get("status").is_none()
+        && get_str(&result, "version") == Some("0.1.0-beta.4.9.2")
+        && result.get("ok")?.as_bool()?
+        && result.get("submitted")?.as_bool()?
+        && matches!(result.get("error_code"), None | Some(Value::Null))
+        && matches!(result.get("error"), None | Some(Value::Null))
+    {
+        legacy_success(root, id, local_start?)?;
+        return Some((result, "DONE"));
     }
     let status = match (get_str(&result, "status")?, result.get("ok")?.as_bool()?) {
         ("DONE", true) => "DONE",
@@ -354,6 +410,128 @@ fn load(root: &Root, id: &str) -> Option<(Value, &'static str)> {
     Some((result, status))
 }
 
+// A missing observation is distinct from an explicit zero.
+#[derive(Default)]
+struct Attempts {
+    zero: u64,
+    positive: u64,
+    unknown: u64,
+}
+
+impl Attempts {
+    fn add(&mut self, result: &Value) {
+        match result
+            .get("usage")
+            .and_then(|u| number(u, "observed_attempts"))
+        {
+            Some(0) => self.zero += 1,
+            Some(1..=LIMIT) => self.positive += 1,
+            _ => self.unknown += 1,
+        }
+    }
+
+    fn json(self) -> Value {
+        obj(vec![
+            ("runs", n(self.zero + self.positive + self.unknown)),
+            ("zero_attempts", n(self.zero)),
+            ("with_attempts", n(self.positive)),
+            ("unknown_attempts", n(self.unknown)),
+        ])
+    }
+}
+
+#[derive(Default)]
+struct Diagnostics {
+    all: Attempts,
+    errors: BTreeMap<&'static str, Attempts>,
+    details: Counts,
+}
+
+impl Diagnostics {
+    fn record(&mut self, result: &Value, status: &str, code: &'static str) {
+        self.all.add(result);
+        if !matches!(status, "FAILED" | "INCOMPLETE_SUBMISSION" | "TIMEOUT") {
+            return;
+        }
+        self.errors.entry(code).or_default().add(result);
+        // A detail is a subset of its category. Never copy backend strings.
+        let detail = match (
+            code,
+            get_str(result, "error_code"),
+            get_str(result, "error"),
+        ) {
+            ("CHECK_BACKEND_FAILED", Some(sky::model_loop::NATIVE_SUBPROCESS_DENIED), _) => {
+                "NATIVE_SUBPROCESS_DENIED"
+            }
+            ("TOOL_FAILED", Some(sky::model_loop::NO_VERIFY_PROGRESS), _) => "NO_VERIFY_PROGRESS",
+            (
+                "CHECK_BACKEND_FAILED",
+                _,
+                Some("Cannot connect to the configured OCI engine" | "OCI socket unavailable"),
+            ) => "OCI_UNAVAILABLE",
+            ("CHECK_BACKEND_FAILED", _, Some("Image not installed")) => "CHECK_IMAGE_MISSING",
+            _ => return,
+        };
+        *self.details.entry(detail).or_default() += 1;
+    }
+
+    fn failure_stats(self) -> Value {
+        let phase = |count: fn(&Attempts) -> u64| {
+            counts(
+                self.errors
+                    .iter()
+                    .filter_map(|(&code, attempts)| {
+                        let value = count(attempts);
+                        (value > 0).then_some((code, value))
+                    })
+                    .collect(),
+            )
+        };
+        obj(vec![
+            ("zero", phase(|a| a.zero)),
+            ("positive", phase(|a| a.positive)),
+            ("unknown", phase(|a| a.unknown)),
+            ("details", counts(self.details)),
+        ])
+    }
+
+    fn json(self, days: u64, today: u64, groups: impl Iterator<Item = Daily>) -> Value {
+        let mut totals = Daily::default();
+        for row in groups {
+            totals.done += row.done;
+            totals.failed += row.failed;
+            totals.timeout += row.timeout;
+            totals.cancelled += row.cancelled;
+            totals.handoff += row.handoff;
+            totals.metered += row.metered;
+            totals.cache_known += row.cache_known;
+        }
+        obj(vec![
+            ("local_only", Value::Bool(true)),
+            ("days", n(days)),
+            ("through_day", n(today)),
+            ("all", self.all.json()),
+            ("done", n(totals.done)),
+            ("failed", n(totals.failed)),
+            ("timeout", n(totals.timeout)),
+            ("cancelled", n(totals.cancelled)),
+            ("handoff", n(totals.handoff)),
+            ("metered_runs", n(totals.metered)),
+            ("cache_known_runs", n(totals.cache_known)),
+            ("details", counts(self.details)),
+            (
+                "errors",
+                Value::Object(
+                    self.errors
+                        .into_iter()
+                        .map(|(code, count)| (code.to_owned(), count.json()))
+                        .collect(),
+                ),
+            ),
+        ])
+    }
+}
+
 pub(super) fn report(base: &Path, opts: &Opts) -> Result<Value, String> {
     let days = opts
         .one("days")
@@ -366,13 +544,20 @@ pub(super) fn report(base: &Path, opts: &Opts) -> Result<Value, String> {
         .duration_since(UNIX_EPOCH)
         .map_err(|_| "Invalid clock")?
         .as_millis() as u64;
+    let diagnose = opts.one("action") == Some("diagnose");
     let runs = base.join("runs");
     if matches!(fs::symlink_metadata(&runs), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
     {
         // A newly installed Sky has no runs directory yet. Never create it and
         // never turn a mistyped installation path into a plausible zero report.
         super::install::verify(base).map_err(|_| "Cannot find Sky installation. Check --base.")?;
+        if diagnose {
+            return Ok(Diagnostics::default().json(days, now / DAY_MS, std::iter::empty()));
+        }
         return Ok(document(days, now / DAY_MS, Vec::new()));
+    }
+    if diagnose {
+        return scan(&runs, days, now, false, None, Some(Diagnostics::default()));
     }
     summarize(&runs, days, now, opts.flag("logs"))
 }
@@ -402,11 +587,23 @@ fn summarize_period(
     logs: bool,
     secret: Option<&str>,
 ) -> Result<Value, String> {
+    scan(runs, days, now, logs, secret, None)
+}
+
+fn scan(
+    runs: &Path,
+    days: u64,
+    now: u64,
+    logs: bool,
+    secret: Option<&str>,
+    mut diagnostic: Option<Diagnostics>,
+) -> Result<Value, String> {
     reject_symlink_components(runs)?;
     let root = Root::open(runs).map_err(|_| "Cannot open Sky runs directory. Check --base.")?;
     let today = now / DAY_MS;
     let first = today.saturating_sub(days - 1);
     let mut groups = BTreeMap::<(u64, String), Daily>::new();
+    let mut failures = BTreeMap::new();
     let mut recent = BTreeMap::new();
     let mut skipped = 0;
     let mut included = 0;
@@ -424,7 +621,7 @@ fn summarize_period(
         if day < first {
             continue;
         }
-        let Some((result, status)) = load(&root, id) else {
+        let Some((result, status)) = load(&root, id, secret.is_none().then_some(start)) else {
             skipped += 1;
             continue;
         };
@@ -436,7 +633,15 @@ fn summarize_period(
         let daily = groups.entry(key.clone()).or_default();
         let before = daily.cache_known;
         let (code, ms) = daily.record(&result, status);
-        if daily.cache_known > before
+        if secret.is_some() && matches!(status, "FAILED" | "INCOMPLETE_SUBMISSION" | "TIMEOUT") {
+            failures
+                .entry(key.clone())
+                .or_insert_with(Diagnostics::default)
+                .record(&result, status, code);
+        }
+        if let Some(stats) = diagnostic.as_mut() {
+            stats.record(&result, status, code);
+        } else if daily.cache_known > before
             && let Some(usage) = result.get("usage")
             && let Some((requests, hits)) = request_hits(&root, id, usage, start)
         {
@@ -469,18 +674,50 @@ fn summarize_period(
     if skipped != 0 && secret.is_none() {
         eprintln!("Skipped {skipped} unfinished, undated or invalid run entries.");
     }
-    for (key, event) in recent.into_values().rev() {
-        groups
-            .get_mut(&key)
-            .expect("recorded group")
-            .logs
-            .push(event);
+    if let Some(stats) = diagnostic {
+        return Ok(stats.json(days, today, groups.into_values()));
     }
-    let rows = groups
-        .into_iter()
-        .map(|((day, v), daily)| daily.json(day, v))
-        .collect();
-    Ok(document(days, today, rows))
+    let report = |groups: BTreeMap<_, Daily>| {
+        let rows = groups
+            .into_iter()
+            .map(|((day, v), daily)| daily.json(day, v))
+            .collect();
+        document(days, today, rows)
+    };
+    // Preserve all v1 totals. Fit complete breakdowns newest first, then the
+    // journal. An omitted breakdown means no coverage, never zero failures.
+    let mut remaining = if secret.is_some() {
+        let bytes = sky::json::stringify(&report(groups.clone())).len();
+        Some(
+            MAX_UPLOAD_BYTES
+                .checked_sub(bytes)
+                .ok_or("Telemetry totals exceed the upload limit")?,
+        )
+    } else {
+        None
+    };
+    if let Some(room) = &mut remaining {
+        for (key, diagnostics) in failures.into_iter().rev() {
+            let stats = diagnostics.failure_stats();
+            let bytes = r#","failure_stats":"#.len() + sky::json::stringify(&stats).len();
+            if bytes <= *room {
+                groups.get_mut(&key).expect("recorded group").failure_stats = Some(stats);
+                *room -= bytes;
+            }
+        }
+    }
+    for (key, event) in recent.into_values().rev() {
+        let logs = &mut groups.get_mut(&key).expect("recorded group").logs;
+        if let Some(room) = &mut remaining {
+            let bytes = sky::json::stringify(&event).len() + usize::from(!logs.is_empty());
+            if bytes > *room {
+                break;
+            }
+            *room -= bytes;
+        }
+        logs.push(event);
+    }
+    Ok(report(groups))
 }
 
 fn document(days: u64, today: u64, rows: Vec<Value>) -> Value {
@@ -520,6 +757,108 @@ mod tests {
         ]);
         fs::write(path.join("RESULT.json"), stringify(&data)).unwrap();
         path
+    }
+
+    #[test]
+    fn diagnostic_distinguishes_zero_unknown_and_positive_without_raw_evidence() {
+        let temp = TempDir::new().unwrap();
+        let runs = temp.path();
+        for (i, status) in ["FAILED", "FAILED", "TIMEOUT", "BLOCKED", "CANCELLED"]
+            .iter()
+            .enumerate()
+        {
+            let path = write_run(runs, i as u64, 100, status).join("RESULT.json");
+            if i < 2 {
+                let mut row = crate::util::read_json(&path, 8192).unwrap();
+                crate::util::set_field(&mut row, "error_code", s("CHECK_BACKEND_FAILED"));
+                if i == 0 {
+                    crate::util::set_field(&mut row, "error", s("OCI socket unavailable"));
+                }
+                crate::util::set_field(
+                    &mut row,
+                    "usage",
+                    obj(vec![("observed_attempts", n(i as u64))]),
+                );
+                fs::write(&path, stringify(&row)).unwrap();
+            }
+        }
+        let report = scan(runs, 1, 200, false, None, Some(Diagnostics::default())).unwrap();
+        let errors = report.get("errors").unwrap();
+        assert_eq!(
+            number(report.get("details").unwrap(), "OCI_UNAVAILABLE"),
+            Some(1)
+        );
+        let checks = errors.get("CHECK_BACKEND_FAILED").unwrap();
+        assert_eq!(number(checks, "zero_attempts"), Some(1));
+        assert_eq!(number(checks, "with_attempts"), Some(1));
+        assert_eq!(
+            number(errors.get("OTHER").unwrap(), "unknown_attempts"),
+            Some(1)
+        );
+        assert_eq!(number(report.get("all").unwrap(), "runs"), Some(5));
+        assert_eq!(number(&report, "handoff"), Some(1));
+        assert_eq!(number(&report, "cancelled"), Some(1));
+        assert!(!stringify(&report).contains("CANARY"));
+        assert!(!stringify(&report).contains("run-"));
+        assert!(!stringify(&summarize(runs, 1, 200, true).unwrap()).contains("zero_attempts"));
+    }
+
+    #[test]
+    fn upload_splits_only_eligible_failures_and_never_copies_evidence() {
+        let temp = TempDir::new().unwrap();
+        let runs = temp.path();
+        let key = "a".repeat(64);
+        for id in 0..=4 {
+            let path = write_run(runs, id, 100, if id == 2 { "TIMEOUT" } else { "FAILED" });
+            let ticket = crate::telemetry::ticket(&key, &format!("run-{id:032x}"));
+            if id != 4 {
+                let event = obj(vec![
+                    ("event", s("run_start")),
+                    ("ts_ms", n(100)),
+                    ("usage_ticket", s(&ticket)),
+                ]);
+                fs::write(
+                    path.join("events.jsonl"),
+                    stringify(&event)
+                        + "
+",
+                )
+                .unwrap();
+            }
+            let receipt = path.join("RESULT.json");
+            let mut row = crate::util::read_json(&receipt, 8192).unwrap();
+            if id < 2 {
+                crate::util::set_field(&mut row, "error_code", s("CHECK_BACKEND_FAILED"));
+                crate::util::set_field(
+                    &mut row,
+                    "error",
+                    s(if id == 0 {
+                        "OCI socket unavailable"
+                    } else {
+                        "Image not installed"
+                    }),
+                );
+                crate::util::set_field(&mut row, "usage", obj(vec![("observed_attempts", n(id))]));
+            }
+            fs::write(receipt, stringify(&row)).unwrap();
+        }
+        let upload = summarize_period(runs, 1, 200, true, Some(&key)).unwrap();
+        let row = &upload.get("buckets").unwrap().as_array().unwrap()[0];
+        let stats = row.get("failure_stats").unwrap();
+        for phase in ["zero", "positive"] {
+            assert_eq!(
+                number(stats.get(phase).unwrap(), "CHECK_BACKEND_FAILED"),
+                Some(1)
+            );
+        }
+        assert_eq!(number(stats.get("unknown").unwrap(), "OTHER"), Some(2));
+        for cause in ["OCI_UNAVAILABLE", "CHECK_IMAGE_MISSING"] {
+            assert_eq!(number(stats.get("details").unwrap(), cause), Some(1));
+        }
+        for private in ["CANARY", "Image not installed", "OCI socket", "run-", &key] {
+            assert!(!stringify(&upload).contains(private));
+        }
+        assert!(!stringify(&summarize(runs, 1, 200, true).unwrap()).contains("failure_stats"));
     }
 
     #[test]
@@ -636,7 +975,82 @@ mod tests {
     }
 
     #[test]
+    fn only_a_complete_legacy_success_can_fill_a_missing_local_status() {
+        let temp = TempDir::new().unwrap();
+        let runs = temp.path();
+        let id = format!("run-{:032x}", 1);
+        let path = write_run(runs, 1, 100, "DONE");
+        let key = "test-period";
+        let ticket = super::super::telemetry::ticket(key, &id);
+        let start = format!(
+            "{{\"schema\":1,\"event\":\"run_start\",\"ts_ms\":100,\"usage_ticket\":\"{ticket}\"}}\n"
+        );
+        let end = "{\"schema\":1,\"event\":\"run_done\",\"ts_ms\":120,\"submitted\":true,\"status\":\"DONE\",\"ok\":true}\n";
+        let result = obj(vec![
+            ("run_id", s(&id)),
+            ("version", s("0.1.0-beta.4.9.2")),
+            ("ok", Value::Bool(true)),
+            ("submitted", Value::Bool(true)),
+        ]);
+        let save = |r: &Value, journal: &str| {
+            fs::write(path.join("RESULT.json"), stringify(r)).unwrap();
+            fs::write(path.join("events.jsonl"), journal).unwrap();
+        };
+        let local = || summarize(runs, 1, 200, true).unwrap();
+        let count = |doc: Value| doc.get("buckets").unwrap().as_array().unwrap().len();
+        let complete = format!("{start}{end}");
+        save(&result, &complete);
+        let report = local();
+        assert_eq!(count(report.clone()), 1);
+        let daily = &report.get("buckets").unwrap().as_array().unwrap()[0];
+        assert_eq!(number(daily, "done"), Some(1));
+        assert_eq!(get_str(daily, "version"), Some("4.9.2"));
+        assert!(!stringify(&report).contains(&ticket));
+        // Even a matching ticket must never enable recovery for uploads.
+        assert_eq!(
+            count(summarize_period(runs, 1, 200, true, Some(key)).unwrap()),
+            0
+        );
+        for bad in [
+            start.clone(),
+            complete.trim_end().to_owned(),
+            complete.replace("120", "99"),
+            complete.replace("DONE", "FAILED"),
+            complete.replace("true", "false"),
+            format!("{start}bad\n{end}"),
+            format!("{start}{start}{end}"),
+            format!("{complete}{end}"),
+            format!("{complete}{{\"event\":\"model_request\"}}\n"),
+        ] {
+            save(&result, &bad);
+            assert_eq!(count(local()), 0);
+        }
+        for (field, value) in [
+            ("ok", Value::Bool(false)),
+            ("submitted", Value::Bool(false)),
+            ("status", Value::Null),
+            ("status", s("FAILED")),
+            ("error_code", s("TOOL_FAILED")),
+            ("version", s("0.1.0-beta.5.0.10")),
+        ] {
+            let mut bad = result.clone();
+            crate::util::set_field(&mut bad, field, value);
+            save(&bad, &complete);
+            assert_eq!(count(local()), 0);
+        }
+    }
+
+    #[test]
     fn verification_stalls_use_an_existing_v1_category() {
+        let blocked = obj(vec![(
+            "error_code",
+            s(sky::model_loop::NATIVE_SUBPROCESS_DENIED),
+        )]);
+        assert_eq!(
+            failure_code(&blocked, "FAILED"),
+            Some("CHECK_BACKEND_FAILED")
+        );
+        assert!(ERRORS.contains(&"CHECK_BACKEND_FAILED"));
         let result = obj(vec![("error_code", s("NO_VERIFY_PROGRESS"))]);
         assert_eq!(failure_code(&result, "FAILED"), Some("TOOL_FAILED"));
         assert!(ERRORS.contains(&"TOOL_FAILED"));
@@ -675,6 +1089,92 @@ mod tests {
             number(row.get("errors").unwrap(), "INCOMPLETE_SUBMISSION"),
             Some(1)
         );
+    }
+
+    #[test]
+    fn upload_keeps_all_totals_and_the_newest_events_that_fit() {
+        let temp = TempDir::new().unwrap();
+        let runs = temp.path();
+        let key = "a".repeat(64);
+        let write = |runs: &Path, id: u64, release: u64, status: &str| {
+            let path = write_run(runs, id, id, status);
+            let ticket = crate::telemetry::ticket(&key, &format!("run-{id:032x}"));
+            let event = obj(vec![
+                ("event", s("run_start")),
+                ("ts_ms", n(id)),
+                ("usage_ticket", s(&ticket)),
+            ]);
+            fs::write(path.join("events.jsonl"), stringify(&event) + "\n").unwrap();
+            let receipt = path.join("RESULT.json");
+            let mut result = parse_control(&fs::read_to_string(&receipt).unwrap()).unwrap();
+            crate::util::set_field(
+                &mut result,
+                "version",
+                s(format!("0.1.0-beta.5.0.{release}")),
+            );
+            crate::util::set_field(&mut result, "seconds", n(id));
+            fs::write(receipt, stringify(&result)).unwrap();
+        };
+        // Interleave versions so bucket iteration cannot determine recency.
+        for id in 1..=100 {
+            write(runs, id, id % 93, "DONE");
+        }
+        let upload = || summarize_period(runs, 30, 1000, true, Some(&key));
+        let local = summarize(runs, 30, 1000, true).unwrap();
+        let report = upload().unwrap();
+        assert!(stringify(&local).len() > 32_768);
+        assert!(
+            stringify(&report).len() <= 32_768,
+            "body size {}",
+            stringify(&report).len()
+        );
+        let mut kept = Vec::new();
+        let rows = report.get("buckets").unwrap().as_array().unwrap();
+        assert_eq!(rows.len(), 93);
+        for (row, full) in rows
+            .iter()
+            .zip(local.get("buckets").unwrap().as_array().unwrap())
+        {
+            let mut copy = row.clone();
+            crate::util::set_field(&mut copy, "logs", full.get("logs").unwrap().clone());
+            assert_eq!(&copy, full);
+            for event in row.get("logs").unwrap().as_array().unwrap() {
+                kept.push(number(event, "ms").unwrap() / 1000);
+            }
+        }
+        kept.sort_unstable();
+        assert!((1..100).contains(&kept.len()));
+        assert_eq!(kept, (101 - kept.len() as u64..=100).collect::<Vec<_>>());
+
+        // Dense errors must shed only entire optional breakdowns.
+        let failures = TempDir::new().unwrap();
+        for id in 1..=100 {
+            write(failures.path(), id, id % 83, "FAILED");
+        }
+        let dense = summarize_period(failures.path(), 30, 1000, true, Some(&key)).unwrap();
+        assert!(stringify(&dense).len() <= MAX_UPLOAD_BYTES);
+        let rows = dense.get("buckets").unwrap().as_array().unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|r| number(r, "failed").unwrap())
+                .sum::<u64>(),
+            100
+        );
+        let mut covered = 0;
+        for row in rows {
+            if let Some(stats) = row.get("failure_stats") {
+                assert_eq!(stats.get("unknown"), row.get("errors"));
+                covered += 1;
+            }
+        }
+        assert!((1..rows.len()).contains(&covered));
+
+        // Never replace a complete rolling summary with partial totals.
+        for id in 101..=127 {
+            write(runs, id, id - 8, "DONE");
+        }
+        assert!(upload().is_err());
+        assert!(summarize(runs, 30, 1000, true).is_ok());
     }
 
     #[test]

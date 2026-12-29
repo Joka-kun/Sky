@@ -179,7 +179,12 @@ fn resume_retries_failed_completion_with_wire_only_feedback() {
                 .count(),
             1
         );
-        assert_eq!(json::stringify(request).contains("sky_notice"), i >= 2);
+        // The fixture exits with 1 and prints nothing. The next request sees
+        // the silent-failure hint. Repetition guidance still takes two failures.
+        let wire = json::stringify(request);
+        assert_eq!(wire.contains("sky_notice"), i >= 1);
+        assert_eq!(wire.contains("A check can fail without output"), i >= 1);
+        assert_eq!(wire.contains("The same checks failed twice"), i >= 2);
         if i > 0 {
             let previous = requests[i - 1].get("messages").unwrap().as_array().unwrap();
             assert!(messages.starts_with(previous));

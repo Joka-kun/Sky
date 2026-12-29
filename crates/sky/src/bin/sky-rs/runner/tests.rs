@@ -6,6 +6,17 @@ use super::*;
 use super::{acceptance::*, finish::*, inputs::*, preflight::*, process::*, usage::*};
 
 #[test]
+fn failed_responses_retain_inconsistent_cache_evidence_once() {
+    let temp = util::TempDir::new().unwrap();
+    let row = r#"{"event":"responses_usage","request":1,"status":502,"input_tokens":100,"output_tokens":5,"cached_input_tokens":null,"inconsistent_cache":true,"usage_evidence":"reported"}"#;
+    fs::write(temp.path().join("events.jsonl"), format!("{row}\n{row}\n")).unwrap();
+    let recovered = run_usage(temp.path(), &JsonValue::Null, 1);
+    assert_eq!(recovered.get("inconsistent_cache_attempts"), Some(&n(1)));
+    assert_eq!(recovered.get("input_tokens"), Some(&n(100)));
+    assert_eq!(recovered.get("cached_input_tokens"), Some(&JsonValue::Null));
+}
+
+#[test]
 fn missing_final_json_recovers_receipts_once_and_keeps_unfinished_usage_unknown() {
     let temp = util::TempDir::new().unwrap();
     let log = temp.path().join("events.jsonl");
@@ -71,6 +82,23 @@ fn handoff_requires_an_acknowledged_matching_terminal_call() {
 }
 
 #[test]
+fn failure_next_step_guides_terminal_and_budget_failures_without_leaking_output() {
+    for code in [
+        "CHECK_BACKEND_FAILED",
+        sky::model_loop::NO_VERIFY_PROGRESS,
+        sky::model_loop::NATIVE_SUBPROCESS_DENIED,
+        sky::model_loop::SESSION_TERMINAL,
+        "TURN_BUDGET_EXCEEDED",
+        "TOOL_BUDGET_EXCEEDED",
+    ] {
+        let hint = recovery_hint(code, &JsonValue::Null)
+            .unwrap_or_else(|| panic!("missing hint for {code}"));
+        assert!(!hint.trim().is_empty());
+    }
+    assert_eq!(recovery_hint("UNKNOWN_ERROR", &JsonValue::Null), None);
+}
+
+#[test]
 fn a_disappeared_configured_python_is_reported_by_path() {
     let temp = util::TempDir::new().unwrap();
     let runtime = temp.path().join("runtime");
@@ -93,6 +121,53 @@ fn a_disappeared_configured_python_is_reported_by_path() {
             .unwrap_err()
             .contains(python.to_str().unwrap())
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_python_probe_checks_the_configured_path_before_resolving_symlinks() {
+    let temp = util::TempDir::new().unwrap();
+    let bin = temp.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let python = bin.join("python3");
+    std::os::unix::fs::symlink("/usr/bin/true", &python).unwrap();
+    let rows = [sky::sealed::PolicyRow {
+        id: "check".into(),
+        cwd: ".".into(),
+        timeout: 1,
+        argv: vec!["python3".into()],
+    }];
+    let unavailable = || {
+        sky::command_spec::missing_check_executable(&rows, Some(&python))
+            .unwrap()
+            .is_some()
+    };
+    assert!(!unavailable());
+    fs::write(temp.path().join("pyvenv.cfg"), b"").unwrap();
+    assert!(unavailable());
+}
+
+#[test]
+fn stale_python_does_not_block_unrelated_checks() {
+    let temp = util::TempDir::new().unwrap();
+    let runtime = temp.path().join("runtime");
+    fs::create_dir(&runtime).unwrap();
+    fs::write(
+        runtime.join("python.path"),
+        temp.path().join("missing-python").to_str().unwrap(),
+    )
+    .unwrap();
+    let mut checks = vec![
+        vec![
+            "sky-file-check".into(),
+            "markdown".into(),
+            "report.md".into(),
+        ],
+        vec!["test".into(), "-s".into(), "python3".into()],
+    ];
+    assert_eq!(python_for_checks(temp.path(), &checks), Ok(None));
+    checks.push(vec!["python3".into(), "-B".into(), "validate.py".into()]);
+    assert!(python_for_checks(temp.path(), &checks).is_err());
 }
 
 #[test]
@@ -190,6 +265,25 @@ fn bounded_edit_goal_requests_a_focused_batched_change() {
     let mut two = "base".to_string();
     append_edit_limits(&mut two, Some(2));
     assert!(two.contains("Change at most 2 files in write_scope"));
+}
+
+#[test]
+fn scoped_batch_guidance_applies_only_to_small_scoped_jobs_without_edit_limit() {
+    let mut g1 = "base".to_string();
+    append_scoped_batch_guidance(&mut g1, true, 1, None);
+    assert!(g1.ends_with("code_verify(complete:true) in the same turn."));
+
+    let mut g_unscoped = "base".to_string();
+    append_scoped_batch_guidance(&mut g_unscoped, false, 1, None);
+    assert_eq!(g_unscoped, "base");
+
+    let mut g_limited = "base".to_string();
+    append_scoped_batch_guidance(&mut g_limited, true, 1, Some(1));
+    assert_eq!(g_limited, "base");
+
+    let mut g_wide = "base".to_string();
+    append_scoped_batch_guidance(&mut g_wide, true, 3, None);
+    assert_eq!(g_wide, "base");
 }
 
 #[test]
@@ -554,10 +648,35 @@ fn worker_usage_counts_route_attempts_and_omits_unmeasured_known_tokens() {
 }
 
 #[test]
+fn protocol_diagnostic_keeps_utf8_code_without_accepting_arbitrary_digits() {
+    let temp = super::util::TempDir::new().unwrap();
+    let path = temp.path().join("worker.stderr");
+    for reason in ["INVALID_UTF8", "CANARY_1234", "raw upstream text"] {
+        fs::write(
+            &path,
+            format!(
+                r#"{{"event":"model_protocol_failure","stage":"sse_decode","reason":"{reason}"}}"#
+            ),
+        )
+        .unwrap();
+        let (_, telemetry) = worker_observations(&path, Some("PROTOCOL_ERROR"), |_| {});
+        let observed = telemetry
+            .get("diagnostic")
+            .and_then(|d| d.get("reason"))
+            .and_then(JsonValue::as_str);
+        assert_eq!(observed, (reason == "INVALID_UTF8").then_some(reason));
+    }
+}
+
+#[test]
 fn http_diagnostic_records_only_valid_numeric_status() {
     let temp = super::util::TempDir::new().unwrap();
     let path = temp.path().join("worker.stderr");
     for (status, error) in [
+        (401, "MODEL_AUTH_ERROR"),
+        (429, "MODEL_RATE_LIMITED"),
+        (502, "MODEL_PROVIDER_UNAVAILABLE"),
+        (504, "MODEL_PROVIDER_UNAVAILABLE"),
         (404, "MODEL_HTTP_ERROR"),
         (413, "MODEL_HTTP_ERROR"),
         (422, "MODEL_HTTP_ERROR"),

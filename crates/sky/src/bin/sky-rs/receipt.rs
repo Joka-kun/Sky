@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
+use std::time::Instant;
 
 use sky::candidate_delivery::NEW_OUTPUT_MODE;
 pub use sky::candidate_delivery::{Receipt, load};
@@ -19,7 +20,7 @@ use sky::native_fs::{FileSnapshot, Root};
 use sky::native_mutation::MutationError;
 use sky::source_metadata::{PublishedFile, SourceMetadata};
 
-use super::selection::{MAX_FILE, Selection};
+use super::selection::{MAX_FILE, Scope, Selection};
 use super::util::{ensure_dir, n, obj, s, save_json, strings, write_new};
 
 enum Written {
@@ -269,16 +270,26 @@ fn revalidate_candidate_workspace(
     Ok(())
 }
 
+pub struct ApplyWindow<'a> {
+    pub cancel_path: Option<&'a Path>,
+    pub deadline: Instant,
+}
+
 pub fn apply(
     project: &Path,
     run: &Path,
     candidate_snaps: &BTreeMap<String, FileSnapshot>,
     selection: &Selection,
     receipt: &Receipt,
-    writable: &[String],
-    creates: &[String],
+    scope: &Scope,
+    window: ApplyWindow<'_>,
 ) -> Result<(), String> {
+    let Scope { writable, creates } = scope;
     let root = Root::open(project)?;
+    // Share the approval engine's project lease through preflight,
+    // publication, readback and any compensation on failure.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let _guard = root.lock_apply()?;
 
     // Python creates run/originals before any publication and keeps it as the
     // crash-recovery evidence area. Backup files themselves are owner-only.
@@ -410,6 +421,17 @@ pub fn apply(
     // content+mode comparison of the original selection. A later post-write
     // pass below closes the remaining multi-file publication window.
     selection.verify_source(project, &root)?;
+
+    // Recovery backups and source validation can outlast the worker by a
+    // significant interval. This is the last safe point to stop the whole
+    // transaction. Once publication starts, finish it or compensate it.
+    if run.join("cancel").exists() || window.cancel_path.is_some_and(Path::exists) {
+        return Err("CANCELLED".into());
+    }
+
+    if Instant::now() >= window.deadline {
+        return Err("DEADLINE_EXCEEDED".into());
+    }
 
     let mut written: Vec<Written> = Vec::new();
     // Hidden in-place recovery temp names surfaced by the mutation primitives,
@@ -759,6 +781,105 @@ mod tests {
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
+    fn cancellation_before_publication_preserves_deleted_and_created_paths() {
+        check_interrupted_apply(Stop::Internal);
+        check_interrupted_apply(Stop::External);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn cli_apply_respects_the_project_transaction_lock() {
+        check_interrupted_apply(Stop::Locked);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn expired_apply_does_not_start_a_source_transaction() {
+        check_interrupted_apply(Stop::Deadline);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[derive(PartialEq)]
+    enum Stop {
+        Internal,
+        External,
+        Locked,
+        Deadline,
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn check_interrupted_apply(reason: Stop) {
+        let temp = crate::util::TempDir::new().unwrap();
+        let project = temp.path().join("project");
+        let run = temp.path().join("run");
+        let state = run.join("state");
+        let workspace = state.join("prepared/workspace");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::create_dir(&project).unwrap();
+        fs::write(project.join("a.txt"), b"keep me").unwrap();
+        let selection = crate::selection::select(&project, None).unwrap();
+        crate::util::write_new(&workspace.join("b.txt"), b"new", 0o644).unwrap();
+        let digest = sky::sha256::hex(b"new");
+        fs::write(
+            state.join("VERIFIED-CANDIDATE.json"),
+            format!(r#"{{"revision":"r","files":{{"b.txt":"{digest}"}},"directories":[]}}"#),
+        )
+        .unwrap();
+        let receipt = load(&state).unwrap();
+        let scope = Scope {
+            writable: vec!["a.txt".into(), "b.txt".into()],
+            creates: vec!["b.txt".into()],
+        };
+        let candidates = receipt.capture(&workspace, &scope.writable).unwrap();
+        // The plan only appears after backups, so the external marker
+        // deterministically models cancellation during preparation.
+        let plan = run.join("APPLY-PLAN.json");
+        let _guard = if reason == Stop::Locked {
+            Some(Root::open(&project).unwrap().lock_apply().unwrap())
+        } else {
+            None
+        };
+        if reason == Stop::Internal {
+            fs::write(run.join("cancel"), b"1").unwrap();
+        }
+        let result = apply(
+            &project,
+            &run,
+            &candidates,
+            &selection,
+            &receipt,
+            &scope,
+            ApplyWindow {
+                cancel_path: (reason == Stop::External).then_some(plan.as_path()),
+                deadline: if reason == Stop::Deadline {
+                    Instant::now()
+                } else {
+                    Instant::now() + std::time::Duration::from_secs(60)
+                },
+            },
+        );
+        let error = result.unwrap_err();
+        if reason == Stop::Locked {
+            assert!(error.contains("failed to acquire lock"), "{error}");
+            assert!(!plan.exists());
+        } else {
+            assert_eq!(
+                error,
+                if reason == Stop::Deadline {
+                    "DEADLINE_EXCEEDED"
+                } else {
+                    "CANCELLED"
+                }
+            );
+            assert!(plan.exists());
+        }
+        assert!(!run.join("APPLY-STATUS.json").exists());
+        assert_eq!(fs::read(project.join("a.txt")).unwrap(), b"keep me");
+        assert!(!project.join("b.txt").exists());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
     fn apply_preserves_attributes_on_publication_and_rollback() {
         for force_rollback in [false, true] {
             for delete in [false, true] {
@@ -892,8 +1013,14 @@ mod tests {
             &candidates,
             &selection,
             &receipt,
-            &writable,
-            &[],
+            &Scope {
+                writable,
+                creates: vec![],
+            },
+            ApplyWindow {
+                cancel_path: None,
+                deadline: Instant::now() + std::time::Duration::from_secs(60),
+            },
         );
         if force_rollback {
             assert!(result.unwrap_err().contains("source changes rolled back"));

@@ -34,10 +34,10 @@ fn wh_prefix_msg(v: &crate::json::JsonValue, max: usize) -> Result<(), &'static 
     }
     Ok(())
 }
-fn wh_call_item(v: &crate::json::JsonValue, max: usize) -> Result<(), &'static str> {
+fn wh_call_item(v: &crate::json::JsonValue, max: usize) -> Result<&str, &'static str> {
     let fields = pr_object(v, &CALL_KEYS, max)?;
     let id_val = pr_field(fields, "id")?;
-    let _ = pr_string(id_val, 256, max)?;
+    let id = pr_string(id_val, 256, max)?;
     let ty_val = pr_field(fields, "type")?;
     let ty = pr_string(ty_val, 16, max)?;
     if ty != "function" {
@@ -50,9 +50,9 @@ fn wh_call_item(v: &crate::json::JsonValue, max: usize) -> Result<(), &'static s
     let _ = rv_tool(name)?;
     let args_val = pr_field(fn_fields, "arguments")?;
     let _ = pr_string(args_val, HARD_MAX_BYTES, max)?;
-    Ok(())
+    Ok(id)
 }
-fn wh_tool_msg(v: &crate::json::JsonValue, max: usize) -> Result<(), &'static str> {
+fn wh_tool_msg(v: &crate::json::JsonValue, max: usize, expected: &str) -> Result<(), &'static str> {
     let fields = pr_object(v, &TOOL_KEYS, max)?;
     let r_val = pr_field(fields, "role")?;
     let role = pr_string(r_val, 16, max)?;
@@ -60,7 +60,10 @@ fn wh_tool_msg(v: &crate::json::JsonValue, max: usize) -> Result<(), &'static st
         return Err(PROTOCOL_ERROR);
     }
     let id_val = pr_field(fields, "tool_call_id")?;
-    let _ = pr_string(id_val, 256, max)?;
+    let id = pr_string(id_val, 256, max)?;
+    if id != expected {
+        return Err(PROTOCOL_ERROR);
+    }
     let c_val = pr_field(fields, "content")?;
     let _ = pr_string(c_val, HARD_MAX_BYTES, max)?;
     Ok(())
@@ -131,15 +134,13 @@ pub fn ph_wrapper(
             return Err(PROTOCOL_ERROR);
         }
         tp_check_min_arr(call_count, max)?;
-        for call in calls_arr {
-            wh_call_item(call, max)?;
-        }
         idx += 1;
         if idx + call_count > total {
             return Err(PROTOCOL_ERROR);
         }
-        for _ in 0..call_count {
-            wh_tool_msg(&msgs[idx], max)?;
+        for call in calls_arr {
+            let expected = wh_call_item(call, max)?;
+            wh_tool_msg(&msgs[idx], max, expected)?;
             idx += 1;
         }
         _total_calls += call_count;
@@ -387,4 +388,36 @@ fn hl_field<'a>(
         }
     }
     Err(PROTOCOL_ERROR)
+}
+
+#[cfg(test)]
+mod wrapper_order_tests {
+    use super::*;
+
+    #[test]
+    fn history_pairs_each_reply_with_the_matching_tool_call() {
+        let msgs = crate::json::parse(
+            r#"[
+                {"role":"user","content":"go"},
+                {"role":"assistant","content":null,"tool_calls":[
+                    {"id":"call_a","type":"function","function":{"name":"code_read","arguments":"{}"}},
+                    {"id":"call_b","type":"function","function":{"name":"code_read","arguments":"{}"}}
+                ]},
+                {"role":"tool","tool_call_id":"call_b","content":"{}"},
+                {"role":"tool","tool_call_id":"call_a","content":"{}"}
+            ]"#,
+        )
+        .unwrap();
+        assert_eq!(ph_wrapper(&msgs, &[], HARD_MAX_BYTES), Err(PROTOCOL_ERROR));
+        let JsonValue::Array(mut rows) = msgs else {
+            unreachable!()
+        };
+        rows.swap(2, 3);
+        assert!(ph_wrapper(&JsonValue::Array(rows.clone()), &[], HARD_MAX_BYTES).is_ok());
+        rows[3] = rows[2].clone();
+        assert_eq!(
+            ph_wrapper(&JsonValue::Array(rows), &[], HARD_MAX_BYTES),
+            Err(PROTOCOL_ERROR)
+        );
+    }
 }

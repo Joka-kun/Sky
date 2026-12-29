@@ -10,6 +10,7 @@ use crate::{json::JsonValue as J, one_turn::Outcome};
 use std::borrow::Cow;
 
 const INSPECT: &str = "The same checks failed twice. Inspect the first failing diagnostic and the exact affected source (including whitespace). Make a targeted change before retrying. Keep all checks intact.";
+const SILENT_FAILURE: &str = "A check can fail without output. For example, grep exits with 1 when no lines match. Compare the exact source and whitespace with the task requirements before retrying. Keep all checks intact.";
 const REPLAN: &str = "The same checks failed four times. Reconsider the approach using the failing case and the task requirements. Avoid repeating a previous fix or weakening a check.";
 
 #[derive(PartialEq)]
@@ -32,7 +33,8 @@ fn stable_output(text: &str) -> Cow<'_, str> {
     for part in parts {
         stable.push_str(&prefix);
         let rest = part.trim_start_matches(|c: char| c.is_ascii_digit());
-        if rest.len() < part.len() && rest.starts_with('/') {
+        // The check may print the working directory itself (e.g. pwd).
+        if rest.len() < part.len() && (rest.is_empty() || rest.starts_with(['/', '\r', '\n'])) {
             stable.push('#');
             stable.push_str(rest);
         } else {
@@ -81,6 +83,29 @@ impl<'a> Failure<'a> {
         (!failed.is_empty()).then_some(Self { revision, failed })
     }
 
+    // Match the CPython process-creation frame, not arbitrary permission
+    // errors (which may be normal, repairable application failures).
+    fn subprocess_denied(&self) -> bool {
+        self.failed.iter().all(|check| {
+            matches!(check.exit, J::Number(code) if code != "0")
+                && check
+                    .stderr
+                    .rsplit_once("/subprocess.py\", line ")
+                    .is_some_and(|(_, frame)| {
+                        frame
+                            .lines()
+                            .next()
+                            .is_some_and(|line| line.ends_with("in _execute_child"))
+                            && frame
+                                .lines()
+                                .nth(1)
+                                .is_some_and(|line| line.trim() == "self.pid = _fork_exec(")
+                            && frame.lines().last()
+                                == Some("PermissionError: [Errno 1] Operation not permitted")
+                    })
+        })
+    }
+
     fn same_checks(&self, other: &Self) -> bool {
         self.failed
             .iter()
@@ -104,6 +129,13 @@ pub(super) fn remember(hints: &mut Vec<(usize, &'static str)>, history: &J, hint
 }
 
 pub(super) fn review(turns: &[Outcome]) -> Result<Option<&'static str>, &'static str> {
+    review_with_backend(turns, crate::command::uses_macos_sandbox())
+}
+
+fn review_with_backend(
+    turns: &[Outcome],
+    native: bool,
+) -> Result<Option<&'static str>, &'static str> {
     if super::stalled_on_read(turns) {
         return Err("NO_READ_PROGRESS");
     }
@@ -128,7 +160,18 @@ pub(super) fn review(turns: &[Outcome]) -> Result<Option<&'static str>, &'static
     }
     let count = rounds.len();
     if count < 2 {
-        return Ok(None);
+        let silent_failure = rounds[0].failed.iter().all(|check| {
+            matches!(check.exit, J::Number(code) if code != "0")
+                && check.stdout.is_empty()
+                && check.stderr.is_empty()
+        });
+        return Ok(silent_failure.then_some(SILENT_FAILURE));
+    }
+    // The native profile disallows spawning. Two independent full
+    // receipts for the same checks suffice even if a source edit changed
+    // the revision or temporary path. Never bypass or relax isolation.
+    if native && rounds[..2].iter().all(Failure::subprocess_denied) {
+        return Err(super::NATIVE_SUBPROCESS_DENIED);
     }
     // Four identical receipts, or three trips around the same two revisions.
     // A changed diagnostic or new candidate can still make useful progress.
@@ -193,6 +236,92 @@ mod tests {
 
     fn fail(revision: u32) -> Outcome {
         attempt(revision, "qa", "missing anchor", false)
+    }
+
+    #[test]
+    fn native_spawn_diagnosis_requires_two_matching_full_python_failures() {
+        let denied = |rev| {
+            attempt(
+                rev,
+                "qa",
+                r#"File \"/lib/python3.15/subprocess.py\", line 2086, in _execute_child\n    self.pid = _fork_exec(\n    args)\nPermissionError: [Errno 1] Operation not permitted\n"#,
+                false,
+            )
+        };
+        assert_eq!(review_with_backend(&[denied(1)], true), Ok(None));
+        assert_eq!(
+            review_with_backend(&[denied(1), denied(2)], true),
+            Err(super::super::NATIVE_SUBPROCESS_DENIED)
+        );
+        assert_eq!(
+            review_with_backend(&[denied(1), denied(2)], false),
+            Ok(Some(INSPECT))
+        );
+        let permission = attempt(
+            1,
+            "qa",
+            "PermissionError: [Errno 1] Operation not permitted",
+            false,
+        );
+        assert_eq!(
+            review_with_backend(&[permission, denied(2)], true),
+            Ok(Some(INSPECT))
+        );
+        assert_eq!(
+            review_with_backend(&[denied(1), attempt(2, "qa", "", true), denied(3)], true),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn silent_failure_hint() {
+        let mut turns = vec![attempt(1, "qa", "", false)];
+        assert_eq!(review(&turns), Ok(Some(SILENT_FAILURE)));
+        turns.push(attempt(2, "qa", "", false));
+        assert_eq!(review(&turns), Ok(Some(INSPECT)));
+
+        assert_eq!(review(&[fail(1)]), Ok(None));
+        assert_eq!(review(&[fail(1), fail(2)]), Ok(Some(INSPECT)));
+    }
+
+    #[test]
+    fn silent_failure_requires_a_nonzero_exit_and_all_failed_checks_to_be_silent() {
+        for exit in ["0", "null"] {
+            let mut zero_or_null_exit = attempt(1, "qa", "", false);
+            let body = json::stringify(&zero_or_null_exit.tool_results[0]);
+            zero_or_null_exit.tool_results[0] =
+                json::parse(&body.replace(r#""exit_code":1"#, &format!(r#""exit_code":{exit}"#)))
+                    .unwrap();
+            assert_eq!(review(&[zero_or_null_exit]), Ok(None));
+        }
+
+        for field in ["timed_out", "output_truncated"] {
+            let mut incomplete = attempt(1, "qa", "", false);
+            let body = json::stringify(&incomplete.tool_results[0]);
+            incomplete.tool_results[0] = json::parse(&body.replace(
+                &format!(r#""{field}":false"#),
+                &format!(r#""{field}":true"#),
+            ))
+            .unwrap();
+            assert_eq!(review(&[incomplete]), Ok(None));
+        }
+
+        let mut mixed = attempt(1, "silent", "", false);
+        let noisy = attempt(1, "noisy", "diagnostic", false);
+        let noisy_check = noisy.tool_results[0]
+            .get("checks")
+            .unwrap()
+            .as_array()
+            .unwrap()[0]
+            .clone();
+        let J::Object(fields) = &mut mixed.tool_results[0] else {
+            unreachable!()
+        };
+        let (_, J::Array(checks)) = fields.iter_mut().find(|(k, _)| k == "checks").unwrap() else {
+            unreachable!()
+        };
+        checks.push(noisy_check);
+        assert_eq!(review(&[mixed]), Ok(None));
     }
 
     #[test]
@@ -274,6 +403,17 @@ mod tests {
                 std::process::id()
             )
         };
+        let cwd = |n: u32| format!("/project/scratch/.check-{}-{n}", std::process::id());
+        for end in ["", "\n", "\r\n", "\r"] {
+            assert_eq!(
+                stable_output(&format!("{}{end}", cwd(1))),
+                stable_output(&format!("{}{end}", cwd(12)))
+            );
+        }
+        assert_ne!(
+            stable_output(&format!("{}.txt", cwd(1))),
+            stable_output(&format!("{}.txt", cwd(12)))
+        );
         let first = path(1, "check.py", 9);
         assert_eq!(
             stable_output(&first),

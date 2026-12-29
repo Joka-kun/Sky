@@ -32,9 +32,18 @@ fn inward(name: &str) -> &str {
 }
 
 fn trusted_description(text: &str) -> String {
-    text.replace("code_read", "read")
-        .replace("code_change", "edit")
-        .replace("code_write", "write")
+    // Match complete tool names only. Do not change longer identifiers or their prefixes.
+    let mut renamed = String::with_capacity(text.len());
+    let mut start = 0;
+    for (index, ch) in text.char_indices() {
+        if ch != '_' && !ch.is_alphanumeric() {
+            renamed.push_str(outward(&text[start..index]));
+            renamed.push(ch);
+            start = index + ch.len_utf8();
+        }
+    }
+    renamed.push_str(outward(&text[start..]));
+    renamed
 }
 
 fn rename_function(function: &mut J) {
@@ -323,5 +332,36 @@ mod tests {
                 &["other".into()]
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod description_alias_tests {
+    use super::*;
+    #[test]
+    fn descriptions_translate_only_complete_tool_identifiers() {
+        let cases = [
+            ("code_read,code_change;code_write", "read,edit;write"),
+            (
+                "code_read_file code_reader кодcode_write mycode_read",
+                "code_read_file code_reader кодcode_write mycode_read",
+            ),
+            (
+                "вызови (code_change) или code_read",
+                "вызови (edit) или read",
+            ),
+            ("", ""),
+        ];
+        for (src, expected) in cases {
+            assert_eq!(trusted_description(src), expected);
+        }
+        let source = crate::json::parse(r#"[{"role":"system","content":"Use code_read on code_reader.py"},{"role":"user","content":"code_read"}]"#).unwrap();
+        let view = messages(&source);
+        let rows = view.as_array().unwrap();
+        assert_eq!(
+            rows[0].get("content").and_then(J::as_str),
+            Some("Use read on code_reader.py")
+        );
+        assert_eq!(rows[1], source.as_array().unwrap()[1]);
     }
 }

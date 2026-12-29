@@ -33,6 +33,22 @@ def price(data, rates=RATES):
 
 
 class Prices(unittest.TestCase):
+    def test_paired_estimate_markers_override_implicit_or_explicit_reported_usage(self):
+        for label in (None, "reported"):
+            for marker in (dict(estimated=True), dict(estimated_attempts=1)):
+                with self.subTest(label=label, marker=marker):
+                    pair = native_pair(receipt())
+                    worker = pair["sky"]["usage"][1]
+                    if label is None:
+                        worker.pop("usage_evidence")
+                    worker.update(estimated=False, estimated_attempts=0)
+                    self.assertIsNotNone(price({"pairs": [pair]})["saved_usd"])
+                    worker.update(marker)
+                    result = price({"pairs": [pair]})
+                    self.assertIsNone(result["saved_usd"])
+                    self.assertIsNone(result["sky"]["estimated_usd"])
+                    self.assertTrue(result["sky"]["missing"])
+
     def test_native_inclusive_input_and_reasoning(self):
         result = price(receipt())
         self.assertEqual(result["solo"]["estimated_usd"], D(".000896"))
@@ -67,6 +83,34 @@ class Prices(unittest.TestCase):
         self.assertIsNone(price(data)["sky"]["estimated_usd"])
         data["codex"]["usage"].pop("usage_evidence")
         self.assertIsNone(price(data)["solo"]["estimated_usd"])
+
+    def test_partial_cache_write_coverage_and_controls(self):
+        fields = ("cache_write_tokens", "cache_write_30m_tokens", "cache_write_12h_tokens")
+        for field in fields:
+            for change in (
+                {field: None, "known_tokens": {field: 1}},
+                {field: 42, "known_tokens": {}},
+            ):
+                data = receipt()
+                worker = data["codex_sky"]["worker_usage"]
+                worker["usage_counts"][field] = 1
+                worker.update(change)
+                result = price(data)
+                self.assertIsNone(result["sky"]["estimated_usd"])
+                self.assertTrue(any("cache writes need a provider-specific rate" in problem
+                                    for problem in result["sky"]["missing"]))
+            for change in (
+                {field: 0, "known_tokens": {}},
+                {field: None, "known_tokens": {field: 0}},
+                {field: None, "known_tokens": {}},
+                {"known_tokens": None},
+            ):
+                data = receipt()
+                worker = data["codex_sky"]["worker_usage"]
+                worker.update(change)
+                result = price(data)
+                self.assertEqual(result["sky"]["estimated_usd"], D(".0002875"))
+                self.assertEqual(result["sky"]["missing"], [])
 
     def test_missing_model_rate_or_zero_baseline(self):
         self.assertIsNone(price(receipt(), {"main": RATES["main"]})["savings_pct"])

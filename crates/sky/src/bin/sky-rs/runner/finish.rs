@@ -64,6 +64,56 @@ fn terminal_error_code(error: &str) -> Option<&str> {
     .then_some(error)
 }
 
+pub(super) fn recovery_hint(code: &str, result: &JsonValue) -> Option<&'static str> {
+    let http = result
+        .get("worker_telemetry")
+        .and_then(|v| v.get("diagnostic"))
+        .and_then(|v| v.get("http_status"))
+        .and_then(JsonValue::as_u64);
+    Some(match code {
+        "CHECK_BACKEND_FAILED" => {
+            "Run sky-rs doctor in the launch environment and inspect check_start, check_error and check_done in the local run events."
+        }
+        sky::model_loop::NATIVE_SUBPROCESS_DENIED => {
+            "The native macOS sandbox blocked a Python child process during verification. Run the same checks in a configured Podman or Docker engine. Keep the checks intact."
+        }
+        sky::model_loop::NO_VERIFY_PROGRESS => {
+            "Repeated check failure. Inspect last_failed_check and the affected inputs. Change the approach or supply missing fixtures before retrying. Keep the checks intact."
+        }
+        sky::model_loop::SESSION_TERMINAL => {
+            "Worker session ended before checks passed. Inspect evidence_directory or split the task into a smaller module scope with focused checks before retrying."
+        }
+        "MODEL_AUTH_ERROR" => {
+            "Check the selected provider, credential and model access in the launch environment. Run sky-rs doctor before retrying. Keep keys private."
+        }
+        "MODEL_RATE_LIMITED" => {
+            "Check provider quota and rate limits. Wait for the provider's retry window before starting another run."
+        }
+        "MODEL_PROVIDER_UNAVAILABLE" if http == Some(504) => {
+            "Gateway timeout. Check upstream latency and request status before retrying. The provider may already have processed the request."
+        }
+        "MODEL_PROVIDER_UNAVAILABLE" if http == Some(502) => {
+            "Bad gateway or invalid upstream response. Check the endpoint, provider health and request status before retrying."
+        }
+        "MODEL_PROVIDER_UNAVAILABLE" => {
+            "Check provider availability and request status before retrying."
+        }
+        "PROTOCOL_ERROR" => {
+            "Inspect the local diagnostic stage and reason. Check that the selected API mode matches the endpoint and the stream completed."
+        }
+        "CONTEXT_LIMIT" => {
+            "Reduce the input scope and use targeted reads. Keep required check inputs and verification intact."
+        }
+        "TURN_BUDGET_EXCEEDED" | "TOOL_BUDGET_EXCEEDED" => {
+            "Inspect the last tool results and any failed check. Split the work into smaller verified changes and reserve a final call for code_verify with complete:true."
+        }
+        "TOOL_FAILED" => {
+            "Inspect the last failed tool and its arguments in the local run. Check declared paths and required inputs before retrying."
+        }
+        _ => return None,
+    })
+}
+
 pub(super) fn terminal_failure_result(
     run: &Path,
     config: &config::ConfigFile,
@@ -189,6 +239,63 @@ pub(super) fn before_worker_usage() -> JsonValue {
     usage
 }
 
+fn report_missing_tool(result: &mut JsonValue, checks: &[sky::sealed::PolicyRow], engine: Engine) {
+    util::set_field(result, "next_step", s(MISSING_TOOL_HINT));
+    let Some(diagnostic) = result
+        .get("worker_telemetry")
+        .and_then(|v| v.get("diagnostic"))
+    else {
+        return;
+    };
+    // Never choose a toolchain from an unverified worker diagnostic.
+    let Some(executable) = util::get_str(diagnostic, "executable") else {
+        return;
+    };
+    let Some(row) = checks.iter().find(|row| {
+        util::get_str(diagnostic, "check_id") == Some(row.id.as_str())
+            && row.argv.first().map(String::as_str) == Some(executable)
+    }) else {
+        return;
+    };
+    util::set_field(result, "check_id", s(&row.id));
+    util::set_field(result, "executable", s(&row.argv[0]));
+    refine_missing_tool_hint(result, engine);
+}
+
+#[cfg(test)]
+#[test]
+fn missing_tool_hint_requires_a_declared_check_and_executable_pair() {
+    let checks = [sky::sealed::PolicyRow {
+        id: "acceptance".into(),
+        argv: vec!["cargo".into(), "test".into()],
+        cwd: ".".into(),
+        timeout: 10,
+    }];
+    for (id, executable, trusted) in [
+        ("acceptance", "cargo", true),
+        ("other", "cargo", false),
+        ("acceptance", "node", false),
+        ("acceptance", "untrusted-input", false),
+    ] {
+        let diagnostic = obj(vec![("check_id", s(id)), ("executable", s(executable))]);
+        let telemetry = obj(vec![("diagnostic", diagnostic)]);
+        let mut result = obj(vec![("worker_telemetry", telemetry)]);
+        report_missing_tool(&mut result, &checks, Engine::Docker);
+        assert_eq!(util::get_str(&result, "check_id"), trusted.then_some(id));
+        assert_eq!(
+            util::get_str(&result, "executable"),
+            trusted.then_some(executable)
+        );
+        let hint = util::get_str(&result, "next_step").unwrap();
+        if trusted {
+            assert!(hint.contains("Rust toolchain"));
+            assert!(hint.contains("original checks unchanged"));
+        } else {
+            assert_eq!(hint, MISSING_TOOL_HINT);
+        }
+    }
+}
+
 impl Run<'_> {
     pub(super) fn finish(
         &self,
@@ -215,12 +322,12 @@ impl Run<'_> {
         let engine = self.plan.engine;
         let (opts, started, check_backend) = (self.opts, self.started, self.check_backend);
         let task_file = opts.one("task-file");
-        let interruption = exit.interruption();
+        let mut interruption = exit.interruption();
         let Assessment {
             candidate: accepted,
             error,
             mut error_code,
-            status,
+            mut status,
             handoff,
             checks_exceeded,
         } = self.assess(docs, response, &exit);
@@ -236,13 +343,25 @@ impl Run<'_> {
                 &value.snapshots,
                 selection,
                 &value.receipt,
-                &scope.writable,
-                &scope.creates,
+                scope,
+                receipt::ApplyWindow {
+                    cancel_path: cancel_path.as_deref(),
+                    deadline: self.deadline(),
+                },
             ) {
                 Ok(()) => {
                     applied = true;
                 }
-                Err(failure) => apply_error = Some(failure),
+                Err(failure) => {
+                    if failure == "CANCELLED" {
+                        interruption = Some("CANCELLED");
+                        status = Some("CANCELLED");
+                    } else if failure == "DEADLINE_EXCEEDED" {
+                        interruption = Some("DEADLINE_EXCEEDED");
+                        status = Some("TIMEOUT");
+                    }
+                    apply_error = Some(failure);
+                }
             }
         }
 
@@ -309,24 +428,7 @@ impl Run<'_> {
         }
         if error.as_deref() == Some(sky::checks::CHECK_EXECUTABLE_MISSING) {
             error_code = Some(sky::checks::CHECK_EXECUTABLE_MISSING);
-            let diagnostic = result
-                .get("worker_telemetry")
-                .and_then(|v| v.get("diagnostic"));
-            // Accept only the check/tool pair declared by this sealed contract.
-            if let Some(row) = docs.policy.checks.iter().find(|row| {
-                diagnostic
-                    .and_then(|v| v.get("check_id"))
-                    .and_then(JsonValue::as_str)
-                    == Some(&row.id)
-                    && diagnostic
-                        .and_then(|v| v.get("executable"))
-                        .and_then(JsonValue::as_str)
-                        == row.argv.first().map(String::as_str)
-            }) {
-                util::set_field(&mut result, "check_id", s(&row.id));
-                util::set_field(&mut result, "executable", s(&row.argv[0]));
-            }
-            util::set_field(&mut result, "next_step", s(MISSING_TOOL_HINT));
+            report_missing_tool(&mut result, &docs.policy.checks, engine);
         }
         if ok
             && apply_error.is_none()
@@ -349,20 +451,8 @@ impl Run<'_> {
                 .and_then(|message| terminal_error_code(message.split(':').next()?))
         }) {
             util::set_field(&mut result, "error_code", s(code));
-            if code == "CHECK_BACKEND_FAILED" {
-                util::set_field(
-                    &mut result,
-                    "next_step",
-                    s("Run sky doctor and inspect check_start/check_done in the run events."),
-                );
-            } else if code == sky::model_loop::NO_VERIFY_PROGRESS {
-                util::set_field(
-                    &mut result,
-                    "next_step",
-                    s(
-                        "Repeated check failure. Inspect last_failed_check and the affected inputs. Change the approach or supply missing fixtures before retrying. Keep the checks intact.",
-                    ),
-                );
+            if let Some(hint) = recovery_hint(code, &result) {
+                util::set_field(&mut result, "next_step", s(hint));
             }
         }
         if let Some(value) = &accepted {

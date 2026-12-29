@@ -23,7 +23,7 @@ Save a `rates.json` keyed by those exact names. For example, these **study rates
 python3 -B scripts/sky_costs.py BENCHMARK.json --rates rates.json --markdown
 ```
 
-In Sky 5.0.10, the packaged helper sits next to the extracted `sky-rs` executable. Substitute `sky-package/sky_costs.py` for the repository path. The installation prefix holds the binary and reference skill. Keep the extracted helper for offline pricing. Omit `--markdown` for JSON.
+In Sky 6.0.0, the packaged helper sits next to the extracted `sky-rs` executable. Substitute `sky-package/sky_costs.py` for the repository path. The installation prefix holds the binary and reference skill. Keep the extracted helper for offline pricing. Omit `--markdown` for JSON.
 
 ## Your own coding or PR tasks
 

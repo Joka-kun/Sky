@@ -415,6 +415,39 @@ fn batch_accepts_null_single_replacement_without_loosening_edit_checks() {
 
 #[cfg(feature = "study-atomic-edits")]
 #[test]
+fn null_outer_old_placeholder_is_not_a_patch_or_a_read_grant() {
+    let mut f = Fixture::new();
+    let args = json::parse(
+        r#"{"action":"batch_replace","path":"a.txt","edits":[{"old":"OLD","new":"GOOD"}],"old":null,"new":null}"#
+    ).unwrap();
+    model_history::validate_resume_arguments("code_change", &json::stringify(&args), 192000)
+        .unwrap();
+    let before = f.bytes();
+    assert_eq!(
+        code(&f.call("code_change", args.clone()).1),
+        Some("STALE_READ")
+    );
+    assert_eq!(f.bytes(), before);
+    let _ = f.read();
+    for invalid in [
+        r#"{"action":"batch_replace","path":"a.txt","edits":[{"old":null,"new":"GOOD"}],"old":null,"new":null}"#,
+        r#"{"action":"batch_replace","path":"a.txt","edits":[{"old":"OLD","new":"GOOD"}],"old":"extra","new":null}"#,
+    ] {
+        let value = json::parse(invalid).unwrap();
+        assert_eq!(
+            code(&f.call("code_change", value).1),
+            Some("INVALID_ARGUMENTS")
+        );
+        assert_eq!(f.bytes(), before);
+    }
+    let (call, result) = f.call("code_change", args);
+    assert_eq!(result.get("ok"), Some(&J::Bool(true)));
+    assert_eq!(f.bytes(), "GOOD\r\n界🦀\r\n".as_bytes());
+    model_tool_result::validate(&call, &result, &["qa".into()], 192000).unwrap();
+}
+
+#[cfg(feature = "study-atomic-edits")]
+#[test]
 fn batch_without_explicit_sha_still_requires_fresh_scoped_source() {
     let mut fixture = Fixture::new();
     let original = fixture.bytes();

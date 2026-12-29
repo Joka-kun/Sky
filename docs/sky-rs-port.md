@@ -60,25 +60,25 @@ On `SUCCEEDED`, inspect the returned `verified_artifact` or open the candidate o
 
 **Telemetry is on by default.** Choose **n** at installation or add `--no-telemetry` to `install`. Unattended installs use your saved choice, initially on. After tasks, Sky sends a random installation ID and [usage and error counters](TELEMETRY.md) to nexcoreai.ru in Russia. No code, prompts, file paths or raw logs. Turn it off anytime with `sky-rs telemetry off`.
 
-Download the archive for your OS and the separate `SHA256SUMS` from the public release. The table gives the checksum command for each archive. Match its SHA-256 to the line with the exact archive name before extracting it. Run the install commands below from the extracted directory. Allow at least 5 GiB of free space on the installation volume for runs. [v5 Beta downloads](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.5.0.10) · [Latest release](https://github.com/teo-nex/Sky/releases/latest)
+Download the archive for your OS and the separate `SHA256SUMS` from the public release. The table gives the checksum command for each archive. Match its SHA-256 to the line with the exact archive name before extracting it. Run the install commands below from the extracted directory. Allow at least 5 GiB of free space on the installation volume for runs. [6.0.0 downloads](https://github.com/teo-nex/Sky/releases/tag/v0.1.0-beta.6.0.0) · [Latest release](https://github.com/teo-nex/Sky/releases/latest)
 
 | Platform | Check the downloaded archive |
 | --- | --- |
-| macOS Apple Silicon | `shasum -a 256 sky-native-0.1.0-beta.5.0.10-macos-arm64.tar.gz` |
-| Windows x64, PowerShell | `Get-FileHash -Algorithm SHA256 .\sky-native-0.1.0-beta.5.0.10-windows-x86_64.tar.gz` |
-| Linux x64 | `sha256sum sky-native-0.1.0-beta.5.0.10-linux-x86_64.tar.gz` |
+| macOS Apple Silicon | `shasum -a 256 sky-native-0.1.0-beta.6.0.0-macos-arm64.tar.gz` |
+| Windows x64, PowerShell | `Get-FileHash -Algorithm SHA256 .\sky-native-0.1.0-beta.6.0.0-windows-x86_64.tar.gz` |
+| Linux x64 | `sha256sum sky-native-0.1.0-beta.6.0.0-linux-x86_64.tar.gz` |
 
 On macOS or Linux, install and check the receipt in the same shell.
 
 ```sh
-SKY="$HOME/.sky-native-5.0.10/bin/sky-rs"
-./sky-rs install --prefix "$HOME/.sky-native-5.0.10" && "$SKY" verify
+SKY="$HOME/.sky-native-6.0.0/bin/sky-rs"
+./sky-rs install --prefix "$HOME/.sky-native-6.0.0" && "$SKY" verify
 ```
 
 In Windows PowerShell, keep this session open for setup.
 
 ```powershell
-$prefix = Join-Path $env:USERPROFILE '.sky-native-5.0.10'
+$prefix = Join-Path $env:USERPROFILE '.sky-native-6.0.0'
 $sky = Join-Path $prefix 'bin\sky-rs.exe'
 .\sky-rs.exe install --prefix $prefix
 if ($LASTEXITCODE -eq 0) { & $sky verify }
@@ -95,17 +95,19 @@ SKY="$HOME/.sky-native/bin/sky-rs"
 
 The separate release `SHA256SUMS` covers the download archive. Inside the extracted archive a second `SHA256SUMS` covers the executable. If you also pass `install --sha256 DIGEST`, use the executable's digest. After installation, `verify` checks the files against the local installation receipt.
 
-### Upgrade from 5.0.9
+<a id="upgrade-and-rollback"></a>
 
-Install 5.0.10 in a new directory. Complete `setup` and `doctor` there. If 5.0.9 is registered in the current Codex profile, use **the new binary** for both commands below. Set the old prefix to the actual directory on your machine. Run the second command only if the first succeeds.
+### Upgrade from 5.0.10
+
+Install 6.0.0 in a new directory. Complete `setup` and `doctor` there. If 5.0.10 is registered in the current Codex profile, use **the new binary** for both commands below. Set the old prefix to the actual directory on your machine. Run the second command only if the first succeeds.
 
 ```sh
-"$SKY" agent-config --codex --unregister --base "$HOME/.sky-native-5.0.9" &&
+"$SKY" agent-config --codex --unregister --base "$HOME/.sky-native-5.0.10" &&
   "$SKY" agent-config --codex
 ```
 
 ```powershell
-& $sky agent-config --codex --unregister --base (Join-Path $env:USERPROFILE '.sky-native-5.0.9')
+& $sky agent-config --codex --unregister --base (Join-Path $env:USERPROFILE '.sky-native-5.0.10')
 if ($LASTEXITCODE -eq 0) { & $sky agent-config --codex }
 ```
 
@@ -155,9 +157,34 @@ On Linux you can also use Podman, or connect the worker to an API provider. Supp
 "$SKY" doctor
 ```
 
-`PINNED_IMAGE` must be `repository@sha256:<digest>` to pull; an already installed `sha256:<image-id>` works without `--pull-image`. Podman and macOS container users must also pass `--engine-endpoint unix:///absolute/path/to/socket`. Windows uses the Docker Desktop Linux engine pipe. Runtime checks use a disposable container and a streamed workspace archive, not a host bind mount. Networked `prepare-image` and privileged `prepare-engine --install-engine` are separate **operator-only** actions; neither runs on behalf of the worker. `--engine host` is not a sandbox: use it explicitly only for trusted checks.
+`PINNED_IMAGE` must be `repository@sha256:<digest>` to pull; an already installed `sha256:<image-id>` works without `--pull-image`. Podman and macOS container users must also pass `--engine-endpoint unix:///absolute/path/to/socket`. Windows defaults to the Docker Desktop Linux engine pipe. To use the Linux CLI in a selected distribution, see [Docker in WSL2](#docker-in-wsl2). Runtime checks use a disposable container and a streamed workspace archive, not a host bind mount. Networked `prepare-image` and privileged `prepare-engine --install-engine` are separate **operator-only** actions; neither runs on behalf of the worker. `--engine host` is not a sandbox: use it explicitly only for trusted checks.
 
 On Windows, pull the pinned image in a PowerShell session that has access to Docker Desktop. Once `docker image inspect` finds it, pass the same image reference to `setup --engine docker --image … --chatgpt`. This also works for remote sessions where Docker's credential helper cannot open the interactive user's registry credentials.
+
+### Docker in WSL2
+
+This option requires a native Windows build whose `setup --help` lists `wsl://DISTRO`. Start with a fresh Sky prefix. In a trusted WSL2 distribution, the default Linux user must be able to run `/usr/bin/docker` against `/var/run/docker.sock` without a password prompt. Check the exact distribution name in PowerShell. Use 1–128 ASCII letters, digits, dots, underscores or hyphens, starting with a letter or digit.
+
+```powershell
+wsl.exe --list --verbose
+$distro = 'Ubuntu'
+$image = 'docker.io/library/python@sha256:e123d49d13f666b842ae2b925bf30703910481c67c89edc0a6b42e09d2b2168d'
+wsl.exe --distribution $distro --cd / --exec /usr/bin/docker --host unix:///var/run/docker.sock info
+if ($LASTEXITCODE -ne 0) { throw 'Check the Linux Docker service and socket permissions.' }
+& $sky setup --engine docker --engine-endpoint "wsl://$distro" --image $image --pull-image --chatgpt
+if ($LASTEXITCODE -eq 0) { & $sky doctor }
+```
+
+Check for `wsl_distribution`, `docker_available: true` and `container_cleanup_verified: true` in the doctor output. Sky starts the system `wsl.exe` with the selected distribution and a fixed Linux CLI path. It clears the Docker environment and uses the local Unix socket. It does not open a TCP port or fall back to another distribution, Docker Desktop or host checks. The provider and MCP server stay on Windows. The check container receives the selected files through a TAR stream.
+
+For a private image, pull it inside the distribution first, then omit `--pull-image`. Build custom images inside that distribution as well. The Windows `prepare-image` command cannot pass a Windows build directory to this endpoint. Use `verify-image` and [bind a pinned image to the project](#project-images) as usual. The distribution, its Docker CLI and the daemon are trusted parts of the installation.
+
+To run the optional integration test from the source tree, choose a profile with Python 3 in its pinned image. The test runs concurrent disposable containers and checks a binary input, output channels, a nonzero exit, cancellation, timeout and cleanup.
+
+```powershell
+$env:SKY_WSL_TEST_PROFILE = Join-Path $prefix 'runtime\engine.json'
+cargo test --locked --manifest-path crates/sky/Cargo.toml --features standalone-client --test windows_wsl -- --ignored
+```
 
 ### Antigravity CLI worker (experimental)
 
@@ -171,6 +198,8 @@ On Apple Silicon, install the official CLI separately, sign in with `agy` and di
 Use the full ID or select a level with `--effort`. MCP checks the final model ID against the allowed models after applying `reasoning_effort`. A different model reported by the CLI fails the task. Sky checks the CLI hash and `--settings` support, then passes `--settings '{"useG1Credits":false}'` on every task. A readable settings object may omit this default. Explicit `true`, a non-boolean value, or unreadable or malformed settings stop the run. The CLI runs with your user privileges. Use a dedicated account and review the candidate manually. This mode does not support `--apply`. See the [setup and test guide](ANTIGRAVITY-TEST.ru.md) for limits and examples.
 
 ### Project images
+
+One registration and one ChatGPT sign-in can serve several projects with different images. Use a project binding to keep the installation and its OAuth session in place. If you need a separate installation, sign in there independently. Do not copy `auth/chatgpt.json` between prefixes. A refresh in one installation can invalidate the other copy.
 
 Configure a Docker or Podman installation first. To check a project with a different local image, use the installed binary and a full image ID. Keep the installation and the project in separate directories.
 
@@ -235,18 +264,30 @@ Register the installed binary once per client. Open a new session after merging 
 
 | Parent | Registration |
 | --- | --- |
-| Codex | `agent-config --codex` updates the profile and installs `sky-info` and its prompt hook |
+| Codex | `agent-config --codex` updates the profile and installs five Sky skills and a prompt hook |
 | Pi, Oh My Pi, DSH, Hermes, OpenCode, Command Code | `agent-config --client pi --compact-replies` prints a fragment. Substitute `pi`, `omp`, `dsh`, `hermes`, `opencode` or `command-code` |
 
-In Sky 5.0.10, `install` bundles [a short reference skill](../crates/sky/skills/sky-info/SKILL.md) at `skills/sky-info/SKILL.md` inside the prefix. Only `agent-config --codex` registers it under the current `CODEX_HOME` or `~/.codex`. Plain `agent-config` only prints settings. Other skill-aware clients can import the bundled file manually.
+`install` bundles [five skills](../crates/sky/skills). Only `agent-config --codex` registers them under the current `CODEX_HOME` or `~/.codex`. Plain `agent-config` only prints settings. Other clients can import the bundled files manually. The registration result includes `info_skill.status` for `$sky-info` and `info_skill.additional` for the other skills. Existing directories and edited skills are preserved.
 
 - `info_skill.status = installed` records the file on disk. Check `$sky-info` and `sky_delegate` in a new client session.
 - `preserved` means an existing skill directory was left alone. Compare it with the bundled file.
 - `unavailable` means MCP registration succeeded but the skill could not be written. Inspect the reported path and permissions.
 
-**Automatic activation.** When `info_hook.status` is `registered`, open [`/hooks`](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks), check the installed `sky-rs sky-info-hook` command and trust it. Try “Can Sky review this PR?” or “Show my API costs with and without Sky, including cache hits.” To turn automatic activation off, disable that hook in `/hooks`. You can still call `$sky-info` directly.
+**Auto is the default.** When `info_hook.status` is `registered`, open [`/hooks`](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks), review the installed `sky-rs sky-info-hook` command and trust it. In a new session try “Look over checkout and fix typos.”
 
-Codex sends each prompt to this local `UserPromptSubmit` command. It adds the five bundled lines when you mention Sky, Скай or SkyBench. It stays silent on unrelated prompts and explicit `$sky-info` calls. The hook never stores the prompt, contacts a provider or dispatches work. The parent can follow the GitHub links when answering questions. Editing, removing or disabling the profile skill also silences the hook.
+The local `UserPromptSubmit` hook supplies a short instruction even for broad requests without a Sky mention. After discovery and at each new step the parent delegates authorized, checkable work, down to a single typo. Architecture, decisions and acceptance stay with the parent. Delegate design, images and 3D only when the user explicitly assigns them to Sky. Separate independent text or code in mixed requests. Only use inputs authorized for the provider.
+
+The hook never stores the prompt, contacts a provider or dispatches work. The client decides what to run. Product mentions also load the reference guide. Explicit skill calls skip duplicate injection. Disabling the hook in `/hooks` stops the hint. MCP instructions remain available.
+
+| Mode | How to use it |
+| --- | --- |
+| Auto | Default. Say “without Sky” for one task. |
+| Ask | Set `SKY_DELEGATION=ask` before starting Codex for confirmation before delegation. |
+| Manual | Set `SKY_DELEGATION=manual` for explicit assignments only. |
+
+These modes guide the parent. They do not change tool permissions. Restart the client after changing its environment. A custom MCP launcher can opt in by setting `SKY_HOOK_LAUNCHER` under `mcp_servers.sky.env` to the absolute `command` path and retaining the exact `serve --session-projects --base` arguments for this installation. Hook trust remains a user choice.
+
+Use `$sky` to delegate a task, `$sky-review` for a pinned PR diff, `$sky-cost` for a measured comparison including cache costs, `$sky-doctor` for offline diagnosis and `$sky-info` for product questions.
 
 Registration appends one group to `hooks.json` or uses `config.toml` when the profile already declares hooks there. See `info_hook.file`. Sky leaves existing trust and enablement settings alone. A `preserved` status indicates a pre-existing, edited or removed hook. A `skipped` status means Sky does not own the active skill. For `unavailable`, check the reported file error. Uninstall removes only the owned, unchanged hook and skill. A different installation's MCP entry and skill stay in place.
 
@@ -289,7 +330,7 @@ Exit status and the final JSON line:
 
 ## Output budget and `OUTPUT_LIMIT`
 
-`max_output_tokens` is the ceiling for a **single model response**, and a reasoning model charges its thinking against that same budget. The default is 12000, which is enough for a small edit and not enough for a task that has to emit a large file.
+`max_output_tokens` is the ceiling for a **single model response**, and a reasoning model charges its thinking against that same budget. New Classic installations in Sky 6.0.0 default to 24,000 tokens per response. Upgrades keep the saved value, including 12,000. Antigravity manages its own limit.
 
 When a provider returns `finish_reason: length` and the worker ran no tools on that turn, Sky can ask it to continue with a shorter tool call. This shares a pool of up to two corrections with invalid tool-call turns and counts toward the turn and context budgets. Read the terminal receipt to learn whether the whole run failed. Inspect the event stream for the truncated response.
 
@@ -318,7 +359,7 @@ Or at installation time:
 
 Accepted range is 1-64000. The value is validated before the installation is written, and the ceiling is enforced in one place (`MAX_OUTPUT_TOKENS_CEILING`) so the config parser and the model catalog cannot disagree.
 
-The default deliberately stays at 12000: raising it changes what a run is allowed to spend, so it is an explicit operator decision rather than a silent change.
+A higher limit lets longer responses finish but can also increase latency and cost. Each correction in Classic has its own response budget. To restore the earlier limit, run `"$SKY" config --max-output-tokens 12000`.
 
 ## Reading binary inputs
 
@@ -326,7 +367,7 @@ For a read-only input containing a NUL byte or invalid UTF-8, the worker's `code
 
 ## Reuse one source file across tasks
 
-If several independent tasks need the same unchanged file, start a new Codex session with `SKY_PREFIX_READ=deepseek.js codex` after registering Sky 5.0.10. On PowerShell, run `$env:SKY_PREFIX_READ = 'deepseek.js'` before starting Codex. For other MCP clients, set the variable in the server environment. For the CLI, set it for `sky-rs run --scoped`. Clear the variable and restart the client to turn it off. This option is off by default.
+If several independent tasks need the same unchanged file, start a new Codex session with `SKY_PREFIX_READ=deepseek.js codex` after registering Sky 6.0.0. On PowerShell, run `$env:SKY_PREFIX_READ = 'deepseek.js'` before starting Codex. For other MCP clients, set the variable in the server environment. For the CLI, set it for `sky-rs run --scoped`. Clear the variable and restart the client to turn it off. This option is off by default.
 
 Use one exact project-relative path already granted for reading or writing. The option grants no extra access. Check-only inputs and the task file are excluded. Sky uses one ordinary `code_read` and places its untrusted tool result before the task contract in the provider request. The read costs a tool call and input tokens. It must fit in one page, 12,000 bytes and the available context. When the file is ineligible, the worker can still use its usual tools. Leave `prefill_sources`, `prefill_references` and `SKY_STUDY_PREFILL_CORE` off for this mode.
 
@@ -338,7 +379,7 @@ With ChatGPT sign-in or `loopback-responses`, read the run's `events.jsonl`. Eac
 
 In 5.0.9, two warm misses could cause direct ChatGPT to omit the routing hint for two requests. An internal budget reminder could also start a new user turn.
 
-Sky 5.0.10 keeps the first valid routing hint from a completed direct ChatGPT response for strict continuations of the same turn, including after zero cached tokens. Sky attaches budget and repair reminders to tool results. Each direct worker uses a random session ID, even when the operator sets a shared prompt key. A new user or instruction turn, changed prefix or settings, repeated input, failed or incomplete stream, or session change clears the hint. The local Responses gateway still disables hints for the remainder of a turn after two consecutive reported zero reads on comparable requests with at least 1,024 previous input tokens. Neither route sends extra inference requests to warm the cache.
+Since 5.0.10, Sky keeps the first valid routing hint from a completed direct ChatGPT response for strict continuations of the same turn, including after zero cached tokens. Sky attaches budget and repair reminders to tool results. Each direct worker uses a random session ID, even when the operator sets a shared prompt key. A new user or instruction turn, changed prefix or settings, repeated input, failed or incomplete stream, or session change clears the hint. The local Responses gateway still disables hints for the remainder of a turn after two consecutive reported zero reads on comparable requests with at least 1,024 previous input tokens. Neither route sends extra inference requests to warm the cache.
 
 Use the local log to distinguish client behavior from provider accounting.
 
@@ -418,7 +459,7 @@ Session delegation snapshots only selected files. Its working set is bounded at 
 
 For literal replacements, include a representative file or excerpt under `check_inputs` with its original indentation and line endings. Run the transformation against it and check the output. A syntax check alone cannot detect a missing anchor.
 
-In Sky 5.0.10, a second and fourth failure of the same set of checks can prompt the worker to inspect the diagnostic and change approach. The local `verification_repeated` event records the round count, whether the revision and diagnostics matched the previous failure and whether Sky stopped. Four consecutive identical failures on one revision, or three repetitions of the same two failing revisions and diagnostics, stop with `NO_VERIFY_PROGRESS`. Reads and edits between checks do not count as verification rounds. A passing check suite breaks the streak. A changed failure set, timeout, truncated output or ambiguous verification batch also breaks it. The original checks remain required. The v1 telemetry summary groups this local error under `TOOL_FAILED`.
+In Sky 6.0.0, a second and fourth failure of the same set of checks can prompt the worker to inspect the diagnostic and change approach. The local `verification_repeated` event records the round count, whether the revision and diagnostics matched the previous failure and whether Sky stopped. Four consecutive identical failures on one revision, or three repetitions of the same two failing revisions and diagnostics, stop with `NO_VERIFY_PROGRESS`. Reads and edits between checks do not count as verification rounds. A passing check suite breaks the streak. A changed failure set, timeout, truncated output or ambiguous verification batch also breaks it. The original checks remain required. The v1 telemetry summary groups this local error under `TOOL_FAILED`.
 
 If the parent knows the package and a distinctive string but not the exact file, it can send one `sky_delegate` request without first listing or searching the package:
 
@@ -433,7 +474,7 @@ If the parent knows the package and a distinctive string but not the exact file,
 }
 ```
 
-In Sky 5.0.10, `files` selects non-hidden UTF-8 source files in one directory (`*.py` for the project root). Supported suffixes include `py`, `rs`, `go`, `js`, `jsx`, `ts`, `tsx`, `java`, `kt`, `swift`, `c`, `h`, `cc`, `cpp`, `hpp`, `rb`, `php` and `cs`. Sky scans up to 2,048 directory entries without descending into subdirectories. Files in `check_inputs` remain pinned for verification and are excluded from target selection, even if they contain the literal. If no eligible files remain, Sky stops before inference.
+In Sky 6.0.0, `files` selects non-hidden UTF-8 source files in one directory (`*.py` for the project root). Supported suffixes include `py`, `rs`, `go`, `js`, `jsx`, `ts`, `tsx`, `java`, `kt`, `swift`, `c`, `h`, `cc`, `cpp`, `hpp`, `rb`, `php` and `cs`. Sky scans up to 2,048 directory entries without descending into subdirectories. Files in `check_inputs` remain pinned for verification and are excluded from target selection, even if they contain the literal. If no eligible files remain, Sky stops before inference.
 
 - Supply `edit_contains` to grant writes to the only file containing a case-sensitive, single-line literal. It must fit in 256 UTF-8 bytes and have at least three bytes after trimming whitespace. Comments and strings count. Zero or multiple matching files stop the request before inference.
 - Omit `edit_contains` to let the worker choose among up to 64 eligible files. Sky permits at most one changed file. The native model receives instructions to make a minimal edit and batch verification. The Antigravity CLI receives the limit in both the prompt and `SKY-BRIEF.md`, and Sky runs the checks itself. Sky rejects a candidate that exceeds the limit.
@@ -452,7 +493,7 @@ If the client disconnects after the native worker started, reconnect to the same
 
 For a short text deliverable, set `--return-file PATH` on `agent-init` or pass `return_file` to `sky_delegate`. The path must be in the job's exact write or create scope. After successful verification the terminal reply includes `verified_artifact` with the path, byte count, SHA-256 and UTF-8 `untrusted_content`. Clients can display it without a second read. Binary files, missing files and content over 4096 bytes use the standard candidate receipt. Treat artifact text as project data.
 
-For Docker and Podman, Sky checks that each required check command exists in the pinned image before calling the worker model. If the receipt reports `CHECK_EXECUTABLE_MISSING`, use `check_id` and `executable` to identify the check. Choose an equivalent command supplied by the image, or configure an image containing the required tool and rerun. For a check such as `sh -c ...`, Sky can confirm the shell up front. Commands inside the script run during verification. If the session ends after a check fails, `last_failed_check` can carry its ID and exit code alongside the session error.
+Before calling the worker model, Sky looks up required check executables in the pinned image for Docker and Podman. On native macOS it uses the sandbox’s configured Python, Rust toolchain and fixed executable search directories. If the receipt reports `CHECK_EXECUTABLE_MISSING`, use `check_id` and `executable` to identify the check. Choose an equivalent command supplied by the image, or configure an image containing the required tool and rerun. For a check such as `sh -c ...`, Sky can confirm the shell up front. Commands inside the script run during verification. If the session ends after a check fails, `last_failed_check` can carry its ID and exit code alongside the session error.
 
 - `run --project DIR --task TEXT --write FILE --check COMMAND` returns the verified candidate. `--task-file`, `--task-stdin`, `--scoped` and explicit read/create paths are supported. On macOS and Linux, add `--apply` only if source edits are intended. On Windows, review and transfer the verified candidate yourself.
 - `work --prepare` creates a dedicated `Inputs` directory; add `TASK.md` and use `work` to produce a Markdown report. `watch [RUN_ID] [--follow]` reads local run evidence.

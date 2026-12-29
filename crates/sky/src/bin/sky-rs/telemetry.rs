@@ -253,22 +253,61 @@ fn store(base: &Path, enabled: bool) -> Result<(), String> {
     let path = base.join(SETTINGS);
     let digest = util::read_operator_file(&path, MAX)?.map(|(bytes, _)| sky::sha256::hex(&bytes));
     let mut settings = obj(vec![("enabled", Value::Bool(enabled))]);
+    // A previous waiter may still hold a mandatory Windows byte-range lock.
+    // Never read or replace that file while publishing a new consent period.
+    let retired = stored_key(base).map(|k| base.join(send::queue_name(&k)));
+    let mut created = None;
     if enabled {
         let mut random = [0u8; 32];
         sky::secutil::fill_random(&mut random).map_err(|_| "Cannot generate telemetry key")?;
-        util::set_field(&mut settings, "key", s(sky::sha256::hex(&random)));
+        let secret = sky::sha256::hex(&random);
+        let queue = base.join(send::queue_name(&secret));
+        util::write_new(&queue, b"", 0o600)?;
+        created = Some(queue);
+        util::set_field(&mut settings, "key", s(secret));
     }
     let bytes = format!("{}\n", json::stringify(&settings));
-    util::write_operator_file(&path, bytes.as_bytes(), digest.as_deref(), MAX, 0o600)
+    let saved = util::write_operator_file(&path, bytes.as_bytes(), digest.as_deref(), MAX, 0o600);
+    if let Some(path) = if saved.is_ok() { retired } else { created }
+        && path
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() == 0)
+    {
+        let _ = std::fs::remove_file(path);
+    }
+    saved
+}
+
+pub(super) fn queue_file(name: &str) -> bool {
+    name.strip_prefix("telemetry-queue-")
+        .and_then(|s| s.strip_suffix(".lock"))
+        .is_some_and(valid_key)
 }
 
 pub(super) fn command(base: &Path, opts: &Opts) -> Result<Value, String> {
     let action = opts.one("action").unwrap_or("status");
+    if action == "diagnose" {
+        if opts.flag("logs") {
+            return Err("--logs applies to telemetry local only".into());
+        }
+        let mut report = telemetry_report::report(base, opts)?;
+        util::set_field(
+            &mut report,
+            "upload_enabled",
+            Value::Bool(key(base).is_some()),
+        );
+        util::set_field(
+            &mut report,
+            "last_delivery",
+            send::status(base).unwrap_or(Value::Null),
+        );
+        return Ok(report);
+    }
     if action == "local" {
         return telemetry_report::report(base, opts);
     }
     if opts.one("days").is_some() || opts.flag("logs") {
-        return Err("--days and --logs apply to telemetry local only".into());
+        return Err("Use --days with local or diagnose, --logs with local only".into());
     }
     install::verify(base)?;
     if action == "preview" {
@@ -290,7 +329,7 @@ pub(super) fn command(base: &Path, opts: &Opts) -> Result<Value, String> {
             }
             remembered = remember(on);
         }
-        _ => return Err("Choose telemetry status, preview, off, on or local".into()),
+        _ => return Err("Choose telemetry status, preview, off, on, diagnose or local".into()),
     }
     let mut result = status(stored_key(base).is_some(), remembered);
     util::set_field(

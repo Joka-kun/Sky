@@ -41,11 +41,15 @@ const COMMITTED_REASONING_MAX_BYTES: usize = 16 * 1024;
 const REASONING_ELISION: &str = "[earlier reasoning omitted]\n";
 
 pub(super) fn committed_reasoning(reasoning: &str) -> Cow<'_, str> {
-    if escaped_str_len(reasoning, COMMITTED_REASONING_MAX_BYTES).is_ok() {
+    bounded_reasoning(reasoning, COMMITTED_REASONING_MAX_BYTES)
+}
+
+pub(super) fn bounded_reasoning(reasoning: &str, max_bytes: usize) -> Cow<'_, str> {
+    if escaped_str_len(reasoning, max_bytes).is_ok() {
         return Cow::Borrowed(reasoning);
     }
 
-    // COMMITTED_REASONING_MAX_BYTES is a serialized-string budget, including
+    // The limit is a serialized-string budget, including
     // the surrounding quotes and JSON escaping. Otherwise a control-heavy
     // chain could occupy up to six times its raw UTF-8 length in history.
     let marker_cost: usize = REASONING_ELISION.chars().map(escaped_char_len).sum();
@@ -53,7 +57,7 @@ pub(super) fn committed_reasoning(reasoning: &str) -> Cow<'_, str> {
     let mut start = reasoning.len();
     for (index, ch) in reasoning.char_indices().rev() {
         let cost = escaped_char_len(ch);
-        if 2 + marker_cost + suffix_cost + cost > COMMITTED_REASONING_MAX_BYTES {
+        if 2 + marker_cost + suffix_cost + cost > max_bytes {
             break;
         }
         suffix_cost += cost;
@@ -358,39 +362,37 @@ pub(super) fn append_feedback_tracked(
     feedback: JsonValue,
     budget: usize,
 ) -> Result<(), &'static str> {
-    let (base_len, base_count) = if matches!(committed, JsonValue::Array(_)) {
-        let cache = ensure_len_cache(committed, notices)?;
-        if cache.canonical_len > budget {
-            return Err(CONTEXT_LIMIT);
+    if !matches!(committed, JsonValue::Array(_)) {
+        return Err(PROTOCOL_ERROR);
+    }
+    let length = |history: &JsonValue, notices: &mut BudgetNotices| {
+        let cache = ensure_len_cache(history, notices)?;
+        let mut used = cache.canonical_len;
+        let additions = partial.iter().chain(std::iter::once(&feedback));
+        for (count, message) in (cache.msg_count..).zip(additions) {
+            let needed = canonical_json_len(message, 1, budget)?;
+            used = used
+                .checked_add(usize::from(count > 0))
+                .and_then(|n| n.checked_add(needed))
+                .filter(|&n| n <= budget)
+                .ok_or(CONTEXT_LIMIT)?;
         }
-        (cache.canonical_len, cache.msg_count)
-    } else {
-        let base_len = canonical_json_len(committed, 0, budget)?;
-        (base_len, 0)
+        Ok(used)
     };
-
-    let (used, count) = if let Some(p) = &partial
-        && matches!(committed, JsonValue::Array(_))
-    {
-        let partial_len = canonical_json_len(p, 0, budget)?;
-        let comma = usize::from(base_count > 0);
-        let combined = base_len
-            .checked_add(comma)
-            .and_then(|l| l.checked_add(partial_len))
-            .filter(|&l| l <= budget)
-            .ok_or(CONTEXT_LIMIT)?;
-        (combined, base_count + 1)
-    } else {
-        (base_len, base_count)
+    let final_len = match length(committed, notices) {
+        Ok(len) => len,
+        Err(CONTEXT_LIMIT) => {
+            return notices.without_reminders(committed, |history| {
+                let JsonValue::Array(items) = history else {
+                    return Err(PROTOCOL_ERROR);
+                };
+                items.extend(partial);
+                items.push(feedback);
+                canonical_json_len(history, 0, budget).map(|_| ())
+            });
+        }
+        Err(error) => return Err(error),
     };
-
-    let needed = canonical_json_len(&feedback, 0, budget)?;
-    let final_len = used
-        .checked_add(usize::from(count > 0))
-        .and_then(|n| n.checked_add(needed))
-        .filter(|&n| n <= budget)
-        .ok_or(CONTEXT_LIMIT)?;
-
     let JsonValue::Array(messages) = committed else {
         return Err(PROTOCOL_ERROR);
     };
@@ -403,7 +405,7 @@ pub(super) fn append_feedback_tracked(
     Ok(())
 }
 
-// Two append-only reminders for long jobs. A reminder is optional: it cannot
+// Append-only reminders for long jobs. A reminder is optional: it cannot
 // displace task evidence, change the contract, or prevent a legal tool call.
 fn budget_stage(used: usize, limit: usize, minimum: usize) -> u8 {
     if limit < minimum || limit == usize::MAX {
@@ -431,6 +433,31 @@ impl BudgetNotices {
         &self.indices
     }
 
+    // Only on overflow, stage a copy without our own reminders. Keep
+    // identically worded user input and roll back on a second failure.
+    pub(super) fn without_reminders(
+        &mut self,
+        history: &mut JsonValue,
+        retry: impl FnOnce(&mut JsonValue) -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
+        if self.indices.is_empty() {
+            return Err(CONTEXT_LIMIT);
+        }
+        let mut items = history.as_array().ok_or(PROTOCOL_ERROR)?.clone();
+        for &index in self.indices.iter().rev() {
+            if index >= items.len() {
+                return Err(PROTOCOL_ERROR);
+            }
+            items.remove(index);
+        }
+        let mut staged = JsonValue::Array(items);
+        retry(&mut staged)?;
+        *history = staged;
+        self.indices.clear();
+        self.invalidate_cache();
+        Ok(())
+    }
+
     pub(super) fn invalidate_cache(&mut self) {
         self.cache = None;
     }
@@ -448,10 +475,16 @@ pub(super) fn append_budget_notice(
         limits.max_tool_calls,
         24,
     ));
+    // A worker can consume the rest of the budget with one read batch.
+    // Once near the end, give the exact remaining count. The final one
+    // and two call submission reminders have priority in the caller.
+    let low = limits.max_tool_calls >= 48
+        && limits.max_tool_calls != usize::MAX
+        && matches!(limits.max_tool_calls.checked_sub(calls), Some(3..=8));
+    let stage = if low { 3 } else { stage };
     if stage <= notices.stage {
         return;
     }
-    notices.stage = stage;
     let mut remaining = Vec::new();
     if limits.max_turns > 0 {
         remaining.push(format!(
@@ -465,12 +498,17 @@ pub(super) fn append_budget_notice(
             limits.max_tool_calls.saturating_sub(calls)
         ));
     }
+    let advice = if low {
+        "Stay within this count across all batches. A larger batch is rejected in full. Reserve calls for the remaining changes and verification."
+    } else {
+        "Use evidence already collected. Narrow any further reads to missing facts and reserve calls to deliver and verify the requested result."
+    };
     let note = JsonValue::Object(vec![
         ("role".into(), JsonValue::String("user".into())),
         (
             "content".into(),
             JsonValue::String(format!(
-                "Sky budget remaining: {}. Use evidence already collected. Narrow any further reads to missing facts and reserve calls to deliver and verify the requested result.",
+                "Sky budget remaining: {}. {advice}",
                 remaining.join(", ")
             )),
         ),
@@ -496,6 +534,7 @@ pub(super) fn append_budget_notice(
         cache.msg_count = items.len();
         cache.canonical_len = new_len;
         notices.indices.push(new_idx);
+        notices.stage = stage;
     }
 }
 

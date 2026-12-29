@@ -513,3 +513,87 @@ fn citation_guidance_is_scoped_to_sourced_json_deliverables() {
     task.requirements[0].text = "Include a value and sources for each field.".into();
     assert_eq!(instructions(&task), 1);
 }
+
+#[test]
+fn compact_compute_hint_keeps_the_contract_and_defers_only_the_manual() {
+    let caller = J::Array(vec![]);
+    let mut policy = crate::model_economy::Policy {
+        lazy_tools: true,
+        ..Default::default()
+    };
+    let full = compile_briefing_messages(&draft(), &caller, false, &policy);
+    policy.brief = true;
+    let short = compile_briefing_messages(&draft(), &caller, false, &policy);
+    let full = full.as_array().unwrap();
+    let short = short.as_array().unwrap();
+    assert_eq!(full[1..], short[1..]);
+    let long = full[0].get("content").unwrap().as_str().unwrap();
+    let hint = short[0].get("content").unwrap().as_str().unwrap();
+    assert!(long.contains("foldmap(data,zeros(3)"));
+    assert!(!hint.contains("foldmap(data,zeros(3)"));
+    for term in [
+        "code_compute via code_tools",
+        "original path",
+        "partial previews",
+        "complete:true",
+        "STALE_READ",
+    ] {
+        assert!(hint.contains(term), "{term}");
+    }
+    assert!(
+        hint.len() + 300 < long.len(),
+        "{} vs {}",
+        hint.len(),
+        long.len()
+    );
+}
+
+#[test]
+fn multi_file_implementation_keeps_the_contract_and_defers_calculator_details() {
+    let mut task = draft();
+    task.write_scope.push("tests/test_solution.py".into());
+    let messages = compile_briefing_messages(&task, &J::Array(vec![]), false, &Default::default());
+    let system = messages.as_array().unwrap()[0]
+        .get("content")
+        .unwrap()
+        .as_str()
+        .unwrap();
+    assert!(system.contains("working first part"));
+    assert!(system.contains("new file listed only in write_scope"));
+    assert!(system.contains("Batch the first read"));
+    assert!(system.contains("STALE_READ"));
+    assert!(system.contains("complete:true"));
+    assert!(!system.contains("foldmap(data"));
+    assert!(!system.contains("multi-step numerical results"));
+}
+
+#[test]
+fn wide_code_scopes_prioritize_relevant_symbols_without_narrowing_the_contract() {
+    let mut task = draft();
+    task.inputs
+        .extend((0..10).map(|i| format!("src/mod{i}.py")));
+    task.write_scope.push("src/mod9.py".into());
+    let compile = |task: &Draft| {
+        compile_briefing_messages(task, &J::Array(vec![]), false, &Default::default())
+    };
+    let wide = compile(&task);
+    let system = wide.as_array().unwrap()[0]
+        .get("content")
+        .unwrap()
+        .as_str()
+        .unwrap();
+    assert!(system.contains("Locate exact symbols"));
+    assert!(system.contains("readable permissions"));
+    assert!(system.contains("explicit coverage"));
+    assert!(system.contains("complete:true"));
+    let contract = wide.as_array().unwrap()[1]
+        .get("content")
+        .unwrap()
+        .as_str()
+        .unwrap();
+    for path in &task.inputs {
+        assert!(contract.contains(path));
+    }
+    task.write_scope = vec!["review.md".into()];
+    assert!(!json::stringify(&compile(&task)).contains("Locate exact symbols"));
+}

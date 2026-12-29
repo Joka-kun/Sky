@@ -45,11 +45,10 @@ fn create_registration(base: &Path, opts: &Opts, attached: bool) -> Result<JsonV
     }
     let engine = engine::for_provider(&base, opts.one("engine"), &config.provider_name)?;
     let checks = opts.all("check");
-    if !(1..=selection::MAX_CHECKS).contains(&checks.len()) {
-        return Err(format!("Declare 1-{} checks", selection::MAX_CHECKS));
-    }
-    for check in &checks {
-        let argv = selection::parse_command(check)?;
+    sky::admission::validate_check_count(checks.len())?;
+    for (index, check) in checks.iter().enumerate() {
+        let argv = selection::parse_command(check)
+            .map_err(|error| sky::admission::check_error(index, error))?;
         if engine == engine::Engine::Host {
             sky::command::host_check_supported(&argv)?;
         }
@@ -70,9 +69,10 @@ fn create_registration(base: &Path, opts: &Opts, attached: bool) -> Result<JsonV
         .collect();
     let names: Vec<_> = names.into_iter().collect();
     let build = opts.all("include-build-file");
-    let selected = selection::select_with(
+    let selected = selection::select_for_task(
         &project,
         scoped.then_some(names.as_slice()),
+        &writes,
         opts.flag("exclude-media"),
         &build,
     )?;

@@ -75,6 +75,13 @@ def exercise(binary, directory, model):
 
     read = ("read", {"path": "sample.txt"})
     verify = ("code_verify", {"complete": True})
+    # A wrapper is syntactically valid JSON, but cannot satisfy the requested object.
+    wrapped = ("write", {"path": "sample.txt", "content": '[{"count":2}]'})
+    repaired = ("write", {"path": "sample.txt", "content": '{"count":2}'})
+    out, replies = run("json shape repair", b"{}", [read, wrapped, verify, read, repaired, verify],
+                       b'{"count":2}', check="sky-file-check json sample.txt count:integer")
+    assert "Expected one JSON object" in json.dumps(replies), replies
+    assert out["changed_file_count"] == 1
     for ending in ("\n", "\r\n"):
         for final in ("", ending):
             source = ending.join(["one", "two", "three"]) + final

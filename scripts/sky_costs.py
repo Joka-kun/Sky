@@ -52,7 +52,8 @@ def charge(row, rate):
     total, cached, output = counts
     if total is not None and cached is not None and cached > total:
         raise ValueError("Cached input exceeds total input")
-    if row.get("state", "complete") != "complete" or row.get("usage_evidence", "reported") != "reported":
+    if (row.get("state", "complete") != "complete" or row.get("usage_evidence", "reported") != "reported"
+            or row.get("estimated") or row.get("estimated_attempts")):
         return None, "incomplete or estimated usage"
     missing = ("unmetered_calls", "unknown_usage_attempts", "inconsistent_cache_attempts", "unknown_cache")
     if any(row.get(k) for k in missing):
@@ -63,7 +64,10 @@ def charge(row, rate):
         n = row["observed_attempts"]
         if type(n) is not int or n <= 0 or any(row["usage_counts"].get(k) != n for k in FIELDS):
             return None, "partial counter coverage"
-    if any(row.get(k) for k in ("cache_write_tokens", "cache_write_30m_tokens", "cache_write_12h_tokens")):
+    known = row.get("known_tokens")
+    known = known if isinstance(known, dict) else {}
+    writes = ("cache_write_tokens", "cache_write_30m_tokens", "cache_write_12h_tokens")
+    if any(row.get(k) or known.get(k) for k in writes):
         return None, "cache writes need a provider-specific rate"
     if not rate or any(rate.get(k) is None for k in PRICES):
         return None, "missing model rates"
