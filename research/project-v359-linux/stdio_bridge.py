@@ -129,7 +129,7 @@ def decode(data, limit: int) -> bytes:
 
 
 def load_job(path: Path, *, allowed_root: Path | None = None) -> tuple[dict, str]:
-    root = (allowed_root or Path('/home/teosss/sky-cross-platform-v351/linux-native/research/sky-diverse-v359/runtime')).resolve(strict=True)
+    root = (allowed_root or Path('/opt/sky/study/v359/runtime')).resolve(strict=True)
     path = Path(path)
     if path.is_symlink() or not path.is_absolute() or path.resolve(strict=True) != path:
         raise ProtocolError("Job path must be canonical")

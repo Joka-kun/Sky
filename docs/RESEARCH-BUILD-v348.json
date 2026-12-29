@@ -546,27 +546,33 @@
   "runtime_support_files": [
     {
       "path": "research/v348-oci-support/sky_oci_command.py",
-      "sha256": "9abcd726f1900b8de12e6c2a7247a43e4eea74a7ec3774057bc4ac20b52c933b",
+      "sha256": "c527032894a8d885ba9525943d9e0c494dabf24dbaac7008e7e5542d207ce9ca",
       "size": 3154,
-      "live_helper_equivalent": true
+      "live_helper_equivalent": false,
+      "captured_sha256": "9abcd726f1900b8de12e6c2a7247a43e4eea74a7ec3774057bc4ac20b52c933b",
+      "captured_size": 3154
     },
     {
       "path": "research/v348-oci-support/oci_environment.py",
-      "sha256": "657dbedcece1a8d6859f2aebddab56f34c9709215eebe71c3b79c835aae90458",
-      "size": 22058,
-      "live_helper_equivalent": true
+      "sha256": "ebe07c04bbb464afc3788b62668aafad51695df2c5fc8d92c93014bd34986a8c",
+      "size": 21983,
+      "live_helper_equivalent": false,
+      "captured_sha256": "657dbedcece1a8d6859f2aebddab56f34c9709215eebe71c3b79c835aae90458",
+      "captured_size": 22058
     },
     {
       "path": "research/v348-oci-support/prepare.py",
-      "sha256": "e7cd34741ceaf2ed072ba1fb23509943f8ec87d47546a2395893b6de310725ac",
-      "size": 10177,
-      "live_helper_equivalent": true
+      "sha256": "389bb5ffcc0f7d39fa535fe45dbfe8c9ea0ffd0c6c646ba018d8f262b4f6ff35",
+      "size": 10141,
+      "live_helper_equivalent": false,
+      "captured_sha256": "e7cd34741ceaf2ed072ba1fb23509943f8ec87d47546a2395893b6de310725ac",
+      "captured_size": 10177
     }
   ],
   "runtime_support_location_in_study": "workspace/sky-mini-swe-v348",
   "external_profile": {
     "excluded": true,
-    "relative_path": "workspace/sky-night-20261028/economy-mechanisms-v70/luna/control-profile.json",
+    "relative_path": "config/control-profile.json",
     "contains": "operator configuration for existing rootless Podman connection; not committed"
   },
   "private_grader_or_task_data_included": false,

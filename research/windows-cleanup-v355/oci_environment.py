@@ -24,7 +24,7 @@ PROFILE = Path(__file__).with_name('profile.json')
 DOCKER = r'C:\Program Files\Docker\Docker\resources\bin\docker.exe'
 DAEMON = 'npipe:////./pipe/dockerDesktopLinuxEngine'
 SYSTEM_ROOT = r'C:\Windows'
-ALLOWED_WORKSPACE_ROOT = r'C:\Users\tim11\source\repos\Sky-Windows-v351-native'
+ALLOWED_WORKSPACE_ROOT = r'C:\SkyStudy\v355'
 EXPECTED_IMAGE = 'docker.io/library/python@sha256:47f36929d95852c8aa959380eeeea761ba7411ebe793d090da4cd518ac3af237'
 # This Windows Docker Desktop containerd store exposes the manifest digest as Id.
 EXPECTED_IMAGE_ID = 'sha256:47f36929d95852c8aa959380eeeea761ba7411ebe793d090da4cd518ac3af237'
@@ -144,7 +144,7 @@ def load_profile(profile=PROFILE):
     if env != EXPECTED_IMAGE_ENV:
         raise ValueError('Exact separately pinned image Config.Env list required')
     if ntpath.normcase(ntpath.normpath(value['allowed_workspace_root'])) != ntpath.normcase(ntpath.normpath(ALLOWED_WORKSPACE_ROOT)):
-        raise ValueError('Only the registered Sky-Windows-v351-native root is admitted')
+        raise ValueError('Only the registered study root is admitted')
     canonical_path(value['allowed_workspace_root'])
     return value
 

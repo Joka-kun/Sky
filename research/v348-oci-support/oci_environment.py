@@ -19,9 +19,9 @@ import subprocess
 import time
 import uuid
 
-SSD = Path('/Volumes/SSD_1TB/Sky-Workspace-20261030')
+SSD = Path('/opt/sky/study')
 IMAGE = 'docker.io/library/python@sha256:26730869004e2b9c4b9ad09cab8625e81d256d1ce97e72df5520e806b1709f92'
-PROFILE = SSD / 'workspace/sky-night-20261028/economy-mechanisms-v70/luna/control-profile.json'
+PROFILE = SSD / 'config/control-profile.json'
 OWNER = 'sky-mini-v348'
 FILES = {'TASK.md', 'solution.py', 'acceptance.py'}
 

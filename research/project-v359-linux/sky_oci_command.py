@@ -12,7 +12,7 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from oci_environment import OCIEnvironment, PROFILE, canonical_path, inventory, load_profile, save
 
-FIXED_DEPLOYMENT = '/home/teosss/sky-cross-platform-v351/linux-native/research/sky-diverse-v359/runtime/sky_oci_command.py'
+FIXED_DEPLOYMENT = '/opt/sky/study/v359/runtime/sky_oci_command.py'
 FIELDS = frozenset(('exit_code', 'timed_out', 'wall_seconds', 'stdout', 'stderr', 'output_truncated'))
 
 

@@ -80,7 +80,7 @@ const PINS: &[(&str, &str)] = &[
     ),
     (
         "helper_windows.py",
-        "a20d60edb4abff0d5dc1beedacd3b91e27ca68729ab15c7a1df77eeb00f52195",
+        "4d4c482e6a169beac9a6337ef7be9ff1353816f1224c9231209b33e565b0c435",
     ),
     (
         "image_profile.py",
@@ -116,7 +116,7 @@ const PINS: &[(&str, &str)] = &[
     ),
     (
         "stdio_bridge.py",
-        "1cccfad625a713bd6c060b0eadb1f224917fff9433851caa5af72e1d934f7465",
+        "129759e6591b0fb92d66d12385b42d0874d073aa6eb987aaac6628925eaff9cd",
     ),
 ];
 

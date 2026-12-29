@@ -22,7 +22,7 @@ def main():
             and all(isinstance(a,str) and '\0' not in a and len(a)<=4000 for a in argv))
     assert req['cwd'] == '.' and 0 < req['timeout'] <= 120
     # Operator-side Podman config is read only; no host path/credential enters OCI.
-    os.environ.update(HOME='/Users/nexcore', PATH='/opt/homebrew/bin:/usr/bin:/bin',
+    os.environ.update(HOME=str(Path.home()), PATH='/opt/homebrew/bin:/usr/bin:/bin',
                       PYTHONDONTWRITEBYTECODE='1', TMPDIR=str(scratch))
     root = scratch / ('oci-' + uuid.uuid4().hex)
     before = inventory(project)

@@ -12,7 +12,7 @@ import sys
 W = Path(__file__).resolve().parent
 D = W.parents[1]
 E = D / 'provenance/sky-mini-swe-v348'
-R = D / 'workspace/sky-night-20261028/luna-large-singlejob-v332'
+R = D / 'workspace/fixtures'
 Q = D / 'provenance/large-study-v332'
 UP = W / 'vendor/mini-swe-agent'
 COMMIT = '04d809ceab9df28f9adaed044884180159172930'

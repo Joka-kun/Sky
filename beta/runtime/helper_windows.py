@@ -23,7 +23,7 @@ finally:
         del sys.path[0]
 
 FIXED_DEPLOYMENT = str(Path(__file__).resolve())
-FIXED_PYTHON = r'C:\Users\tim11\AppData\Local\Programs\Python\Python313\python.exe'
+FIXED_PYTHON = r'C:\Program Files\Python313\python.exe'
 FIELDS = frozenset(('exit_code', 'timed_out', 'wall_seconds', 'stdout', 'stderr', 'output_truncated'))
 
 

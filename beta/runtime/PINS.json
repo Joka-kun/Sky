@@ -3,7 +3,7 @@
   "check_runner.py": "f7949480cde8a3813fb9487091a39d402682a183c8c2395f1a217928ee71204c",
   "general_project.py": "8cf47a6307736205b1cc9e5cfb5bd274db4ce80e723e0e9c8e4633efad76a93b",
   "helper_linux.py": "0a16304c2f09d00bb3909a97df838459a15d41115208a70fbcda631b951ebb1e",
-  "helper_windows.py": "a20d60edb4abff0d5dc1beedacd3b91e27ca68729ab15c7a1df77eeb00f52195",
+  "helper_windows.py": "4d4c482e6a169beac9a6337ef7be9ff1353816f1224c9231209b33e565b0c435",
   "image_profile.py": "3316c668aa69ac5b0111bcd2be83b44312adf6d57df566c7e513682c913eacbd",
   "image_profile_macos.py": "a8985489821fda4a51619f451cb85b565e80011a5d82d5bcac45ab6aafde6a9e",
   "macos_engine.py": "138ae226b8fb2e9011152ee9379bb29e43d93f168de314e13e83fffc4a7fad0b",
@@ -12,5 +12,5 @@
   "oci_macos.py": "2afb4155c4fb8c2c9dbbd8dda6c147f07408937fc03e26799e60931e500e4947",
   "oci_windows.py": "6a82b25512474d613a71fd84bdffbffdddd0f46181207a2c6ba2ed6af73d8cc0",
   "sky_oci_command.py": "7e6ab2f6595c4577a49f1f27e4e16288f54ccb77fb9a53c06888e5aaa0fcf0cf",
-  "stdio_bridge.py": "1cccfad625a713bd6c060b0eadb1f224917fff9433851caa5af72e1d934f7465"
+  "stdio_bridge.py": "129759e6591b0fb92d66d12385b42d0874d073aa6eb987aaac6628925eaff9cd"
 }

@@ -59,8 +59,8 @@ def validate_job(job):
             or job["budgets"] != BUDGETS or job["request_policy"] != POLICY or job["mini_commit"] != MINI_COMMIT):
         raise ValueError("Unregistered root/model/arm/budgets/revision")
     base = Path(job["base"])
-    if base != Path('/home/teosss/sky-cross-platform-v351/linux-native/research/sky-diverse-v359/runtime').resolve(strict=True):
-        raise ValueError("Remote job is not rooted in the dedicated home workspace")
+    if base != Path('/opt/sky/study/v359/runtime').resolve(strict=True):
+        raise ValueError("Remote job is not rooted in the dedicated study workspace")
     project = canonical(job["project"], base)
     artifact = canonical(job["artifact"], base)
     if not project.is_relative_to(base / "roots") or not artifact.is_relative_to(base / "roots"):
