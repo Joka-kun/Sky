@@ -256,6 +256,20 @@ with tempfile.TemporaryDirectory() as tmp:
     installed = base / "bin" / ("sky-rs.exe" if os.name == "nt" else "sky-rs")
     hook = profile / "hooks.json"
     hooks = hook.read_bytes()
+    if os.name == "nt":
+        group, = json.loads(hooks)["hooks"]["UserPromptSubmit"]
+        command = group["hooks"][0]["command"]
+        assert command == f'"{installed}" sky-info-hook'
+        old_command = '"' + "\\\\?\\" + command[1:]
+        legacy = hooks.replace(json.dumps(command).encode(), json.dumps(old_command).encode())
+        assert legacy != hooks
+        hook.write_bytes(legacy)
+        assert cli(outer, profile, *register)["info_hook"]["status"] == "registered"
+        assert hook.read_bytes() == hooks
+        event = json.dumps({"hook_event_name":"UserPromptSubmit","prompt":"continue"}).encode()
+        with_spaces = subprocess.run(command, shell=True, input=event, check=True, capture_output=True,
+                                     env=dict(os.environ, CODEX_HOME=str(profile), SKY_TELEMETRY="off"), timeout=10)
+        assert json.loads(with_spaces.stdout)["hookSpecificOutput"]["additionalContext"].startswith("Sky Auto")
     assert result["info_hook"]["status"] == "registered" and result["info_hook"]["trust"] == "unchanged"
     assert "hooks" not in doc
     body = guide.split("\n---\n", 1)[1].strip()
