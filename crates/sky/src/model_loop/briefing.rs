@@ -28,6 +28,34 @@ fn scoped_goal(draft: &crate::sealed::Draft, history: &[JsonValue]) -> Option<St
     (suffix.is_empty() || suffix.starts_with('\n')).then(|| format!("{USER_TASK}{suffix}"))
 }
 
+fn multi_file_implementation(draft: &crate::sealed::Draft) -> bool {
+    draft.write_scope.len() > 1
+        && draft.write_scope.iter().any(|name| {
+            matches!(
+                name.rsplit_once('.').map(|(_, ext)| ext),
+                Some(
+                    "rs" | "py"
+                        | "js"
+                        | "ts"
+                        | "jsx"
+                        | "tsx"
+                        | "go"
+                        | "java"
+                        | "c"
+                        | "cpp"
+                        | "cs"
+                        | "rb"
+                        | "swift"
+                        | "kt"
+                )
+            )
+        })
+}
+
+pub(super) fn broad_implementation(draft: &crate::sealed::Draft) -> bool {
+    draft.inputs.len() >= 12 && multi_file_implementation(draft) && table_task(draft).is_none()
+}
+
 const EVIDENCE_GUIDANCE: &str = concat!(
     "Before writing, prove each field independently using the fewest sufficient records. ",
     "For a number, form the equation first. Cite each operand and any rule needed to ",
@@ -322,9 +350,12 @@ pub(super) fn compile_briefing_messages(
     );
 
     let mut system_instructions = system_instructions.to_string();
-    // Operator-selected prompt intervention. Read permissions do not require exhaustive reads.
+    // For broad code tasks and explicit opt-in, read permissions do not require exhaustive reads.
     // This changes no grants, freshness checks, tool budgets, verifier or delivery path.
-    let selective_inputs = economy.selective_inputs
+    let implementation = multi_file_implementation(draft);
+    let broad = broad_implementation(draft);
+    let selective_inputs = broad
+        || economy.selective_inputs
         || std::env::var("SKY_STUDY_SELECTIVE_INPUTS").ok().as_deref() == Some("1");
     if selective_inputs {
         system_instructions.push_str(SELECTIVE_INPUT_GUIDANCE);
@@ -399,28 +430,9 @@ pub(super) fn compile_briefing_messages(
     }
     // A prose spec for a multi-file implementation often contains examples.
     // Keep the computation manual available on demand, out of the default plan.
-    let implementation = draft.write_scope.len() > 1
-        && draft.write_scope.iter().any(|name| {
-            matches!(
-                name.rsplit_once('.').map(|(_, ext)| ext),
-                Some(
-                    "rs" | "py"
-                        | "js"
-                        | "ts"
-                        | "jsx"
-                        | "tsx"
-                        | "go"
-                        | "java"
-                        | "c"
-                        | "cpp"
-                        | "cs"
-                        | "rb"
-                        | "swift"
-                        | "kt"
-                )
-            )
-        });
-    if implementation && table_task.is_none() {
+    if broad {
+        system_instructions.push_str("\nFor a change in a large repository, follow the task's entry points. Locate exact symbols with code_search, then read the enclosing functions. The write scope lists permitted paths. Focus on the smallest set needed to meet every requirement. Once a defect is clear, implement that fix before exploring the next one. Use code_verify to check changes. Reopen source only for a specific missing fact or a stale read. Honor explicit coverage requirements.");
+    } else if implementation && table_task.is_none() {
         system_instructions.push_str("\nFor multi-file implementations, read the spec and key interfaces, then write a working first part early. Implement the general algorithm in the target language. Use small edits and bounded reads for missing definitions. Avoid planning the whole solution in one response. Reserve time for requested tests, docs and verification.");
     } else if table_task.is_none()
         && draft

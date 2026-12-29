@@ -147,6 +147,54 @@ pub(super) fn check_after_investigation(turns: &[one_turn::Outcome]) -> Option<&
     (inspected == 24).then_some("You have already inspected many sources and made a change. Check this revision with code_verify before another broad scan. Use complete:true only if all requested work is done. If work remains, use the diagnostics to target the next edit. Keep all checks intact.")
 }
 
+// A load-tools turn, or an unsuccessful edit, can split a long scan into
+// several short ones. Count actual reads across those interruptions. No
+// hidden tool calls or automatic submissions, even near the call limit.
+pub(super) fn before_first_edit(
+    turns: &[one_turn::Outcome],
+    draft: &crate::sealed::Draft,
+) -> Option<&'static str> {
+    let latest = turns.last()?;
+    if !latest
+        .tool_calls
+        .iter()
+        .any(|c| matches!(c.name.as_str(), "code_read" | "code_search"))
+        || !briefing::broad_implementation(draft)
+    {
+        return None;
+    }
+    scan_hint(turns)
+}
+
+fn scan_hint(turns: &[one_turn::Outcome]) -> Option<&'static str> {
+    let mut seen = 0;
+    let mut previous = 0;
+    for t in turns {
+        previous = seen;
+        for (c, r) in t.tool_calls.iter().zip(&t.tool_results) {
+            if r.get("ok").and_then(JsonValue::as_bool) != Some(true) {
+                continue;
+            }
+            match c.name.as_str() {
+                "code_write" | "code_change" => return None,
+                "code_search" | "code_read" => seen += 1,
+                _ => {}
+            }
+        }
+    }
+    if previous < 32 && seen >= 32 {
+        Some(
+            "No successful edit yet. Stop broad scans. Implement the first confirmed fix now, then use code_verify to guide further work. If evidence is still missing, look up only the exact definition you need.",
+        )
+    } else if previous < 12 && seen >= 12 {
+        Some(
+            "You have already inspected many sources. Use the evidence in this history to make the first focused change as soon as its cause is understood. Avoid another file inventory. Keep all required checks.",
+        )
+    } else {
+        None
+    }
+}
+
 // Warn only as a batch crosses a threshold, never on every later request.
 pub(super) fn read_pressure(turns: &[one_turn::Outcome]) -> Option<&'static str> {
     let current = turns.last()?.tool_calls.len();
@@ -213,6 +261,27 @@ mod tests {
         t.tool_results
             .push(json::parse(&format!(r#"{{"ok":{ok},"code":"INVALID_ARGUMENTS"}}"#)).unwrap());
         t
+    }
+
+    #[test]
+    fn pre_edit_hint_crosses_batches_but_stops_after_progress() {
+        let mut turns: Vec<_> = (0..11).map(|_| attempt("code_read", true)).collect();
+        turns.push(attempt("code_tools", true));
+        turns.push(attempt("code_read", false));
+        assert_eq!(scan_hint(&turns), None);
+        let mut batch = attempt("code_read", true);
+        let mut search = attempt("code_search", true);
+        batch.tool_calls.append(&mut search.tool_calls);
+        batch.tool_results.append(&mut search.tool_results);
+        turns.push(batch);
+        assert!(scan_hint(&turns).unwrap().contains("focused change"));
+        turns.push(attempt("code_read", true));
+        assert_eq!(scan_hint(&turns), None);
+        turns.push(attempt("code_change", false));
+        turns.extend((0..18).map(|_| attempt("code_read", true)));
+        assert!(scan_hint(&turns).unwrap().contains("No successful edit"));
+        turns.insert(1, attempt("code_change", true));
+        assert_eq!(scan_hint(&turns), None);
     }
 
     #[test]

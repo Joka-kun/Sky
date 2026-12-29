@@ -566,3 +566,34 @@ fn multi_file_implementation_keeps_the_contract_and_defers_calculator_details() 
     assert!(!system.contains("foldmap(data"));
     assert!(!system.contains("multi-step numerical results"));
 }
+
+#[test]
+fn wide_code_scopes_prioritize_relevant_symbols_without_narrowing_the_contract() {
+    let mut task = draft();
+    task.inputs
+        .extend((0..10).map(|i| format!("src/mod{i}.py")));
+    task.write_scope.push("src/mod9.py".into());
+    let compile = |task: &Draft| {
+        compile_briefing_messages(task, &J::Array(vec![]), false, &Default::default())
+    };
+    let wide = compile(&task);
+    let system = wide.as_array().unwrap()[0]
+        .get("content")
+        .unwrap()
+        .as_str()
+        .unwrap();
+    assert!(system.contains("Locate exact symbols"));
+    assert!(system.contains("readable permissions"));
+    assert!(system.contains("explicit coverage"));
+    assert!(system.contains("complete:true"));
+    let contract = wide.as_array().unwrap()[1]
+        .get("content")
+        .unwrap()
+        .as_str()
+        .unwrap();
+    for path in &task.inputs {
+        assert!(contract.contains(path));
+    }
+    task.write_scope = vec!["review.md".into()];
+    assert!(!json::stringify(&compile(&task)).contains("Locate exact symbols"));
+}
