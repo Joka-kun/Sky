@@ -5,15 +5,15 @@
 
 **Sky 6.0.0 helps Codex and other MCP agents write code, fix bugs and review pull requests.** Your main model makes the decisions. Sky gives a lower-cost model the files it needs, runs checks in a separate copy and returns a patch or review report. You choose what to apply.
 
-**Sky’s author measured 74.44% lower estimated API cost with the same 48/48 pass rate on the [Sky 5.0.8 RC4 main test](docs/RESULTS.md).** Cost per accepted run fell from **3.82¢ to 0.98¢**, including both models and actual cache hits.
-
-[![Codex solo $1.83584, Codex with Sky $0.46918 including the worker. Both passed 48 of 48.](site/assets/sky-control.svg)](docs/RESULTS.md)
+| Up to 24,000 tokens | 5 Codex skills | 3 platforms |
+| :---: | :---: | :---: |
+| Per response on a fresh Classic install | Code, review, costs, diagnostics and help | [macOS · Windows · Linux](docs/sky-rs-port.md#build-and-install) |
 
 ## Try Sky Auto
 
 > Search broke. When I clear the query, the list stays empty. Find the cause, fix it and show me the test.
 
-Once you [install Sky](#install) and approve the hook in `/hooks`, that’s all you need to say. **Sky 6 uses Auto by default.** Describe the problem in your own words. You can leave the file selection and the handoff to Codex.
+Once you [install Sky](#install) and approve the hook in `/hooks`, that’s all you need to say. **Sky 6.0.0 uses Auto by default.** Describe the problem in your own words. You can leave the file selection and the handoff to Codex.
 
 1. **Codex** finds the cause and decides what an empty query should return.
 2. **Sky** gets the relevant files and a focused check. The worker fixes the filter in a separate copy and runs the test.
@@ -31,21 +31,7 @@ Your agent can bring Sky in midway through a bigger task, even for one typo on a
 | `$sky-doctor` | Find out why the check won’t start and show me the first step to fix it. |
 | `$sky-info` | How do I connect Sky to my project? |
 
-**[Also in Sky 6](docs/SKY-6.0.0.md)** · New Classic installs allow up to **24,000 tokens per response**. Workers can start with several files and keep more of the request prefix intact for cache reuse after edits. Upgrades keep your configured limit. Downloads run Classic. Experimental [Turbo](crates/sky-turbo/README.md) builds separately.
-
-## How much can you save?
-
-Teo, the author of Sky, compared clean Codex on Astra 6.3 High with the same model plus Sky on Luna 6 High. The main test ran 24 prepared tasks in both orders. Estimated API cost fell by at least half in every pair. Total time rose 18.51%.
-
-| Sky 5.0.8 RC4 study | Codex | Codex + Sky | API savings |
-| --- | ---: | ---: | ---: |
-| Main test | 48/48 | 48/48 | **74.44%** |
-| Short SkyBench and TeoBench | 11/11 | 11/11 | **77.11%** |
-| Small Click fixes in ordinary Codex | 10/10 | 10/10 | **3.20%** |
-
-An extra autocomplete check put Sky at 9/10 on Click. To measure Sky 6 on your own project, give `$sky-cost` receipts from both runs and your rates.
-
-[Full results](docs/RESULTS.md) · [Usage data](research/sky-5.0.8-rc4.json) · [Measure your savings](docs/BENCHMARKS.md)
+**[Inside Sky 6.0.0](docs/SKY-6.0.0.md)** · Downloads run Classic. Upgrades keep your configured response limit. Experimental [Turbo](crates/sky-turbo/README.md) builds separately.
 
 ## What can I give Sky?
 
@@ -63,9 +49,9 @@ An extra autocomplete check put Sky at 9/10 on Click. To measure Sky 6 on your o
 
 ## Why Luna 6?
 
-Astra makes the decisions. Luna reads files, writes code and responds to failing tests. At the rates used in this experiment, one million output tokens cost **$0.50 on Luna and $40 on Astra**, an 80× difference. A short receipt lets the main agent make the next decision without repeating the work.
+In the search example, your main model decides what users should see when they clear the search box. Luna 6 can read the files, edit the filter and work through the test output. When Luna costs less per token, you save on those steps. The patch and check result come back to the main conversation.
 
-Across the 48 main runs, **Astra cost $0.45361 and Luna cost $0.01557**. The parent produced 3,293 output tokens, down from 20,918. Total tokens across both models fell just 6.47%. Moving work to the cheaper model accounts for much of the difference.
+**What did you save?** Give `$sky-cost` receipts from two runs of the same task and your rates. First check whether both solutions passed the same tests. Then compare uncached input, cache reads, output and retries across both models. Check elapsed time separately. [Method and examples](docs/BENCHMARKS.md)
 
 Fresh ChatGPT setups prefer `gpt-6-luna` when listed, then `gpt-6.1-terra`. Select another available worker with `--model`. Your main agent keeps the model you chose. [Providers and setup](docs/sky-rs-port.md#configure-a-check-engine-and-model)
 
@@ -87,7 +73,7 @@ After a disconnect, use `sky_status` or `sky_result` with the original `project`
 
 Download your archive and `SHA256SUMS` above. Use a fresh install directory and keep at least 5 GiB free for runs. [macOS, Windows and Linux instructions](docs/sky-rs-port.md#build-and-install)
 
-**Already using Sky?** Follow the [upgrade and rollback guide for 5.0.10](docs/sky-rs-port.md#upgrade-from-5010) before switching Codex.
+**Already using Sky?** [Upgrade to Sky 6.0.0 and keep a rollback path](docs/sky-rs-port.md#upgrade-and-rollback).
 
 **macOS on Apple Silicon** · Open a terminal in a directory containing only the downloaded archive and `SHA256SUMS`. These commands verify the archive, install Sky and connect it to Codex.
 
@@ -112,20 +98,16 @@ For another MCP client, `agent-config` prints settings. Use Docker or Podman on 
 
 **If the telemetry server goes down, Sky keeps working.** A separate process handles delivery. Inspect the next report offline with `"$SKY" telemetry preview` and disable it with `"$SKY" telemetry off`. The worker still needs your model provider.
 
-## Cache reuse introduced in 5.0.10
+## Get more from the cache
 
-**Keep a shared file at the start of the request.** For independent tasks on the same unchanged source, launch Codex with `SKY_PREFIX_READ=deepseek.js codex`. Grant the file in each task. In [PR #99](https://github.com/teo-nex/Sky/pull/99), Luna 6 served **94.37%** of worker input tokens from cache and DeepSeek V4.1 Flash **91.13%**. Each passed 20/20 edits on one unchanged OpenGhost file. [When to use it](docs/sky-rs-port.md#reuse-one-source-file-across-tasks)
+The worker can start with several files. After edits, Sky keeps the beginning of the request stable while the context budget allows. This gives your provider a chance to reuse tokens it has already processed. Check your hit rate in [local usage](docs/TELEMETRY.md).
 
-**Continue a tool turn after a cache miss.** Direct ChatGPT workers now keep the routing hint across matching tool calls. Sky also detects repeated verification failures and stops a stuck worker with `NO_VERIFY_PROGRESS`.
+**Several tasks on one file?** Launch `SKY_PREFIX_READ=deepseek.js codex` with your own file path. Grant access to that file in each task. [How it works](docs/sky-rs-port.md#reuse-one-source-file-across-tasks)
 
-[Upgrade from 5.0.10](docs/sky-rs-port.md#upgrade-from-5010) · [Check local usage and cache hits](docs/TELEMETRY.md)
-
-### Also in Sky 5.0.8
-
-Give `source_set` a package pattern with a unique string, or let the worker pick one file. Pinned check inputs stay read-only. Thanks to [tohumi](https://github.com/tohumi) for [#94](https://github.com/teo-nex/Sky/pull/94), [#95](https://github.com/teo-nex/Sky/pull/95), [#96](https://github.com/teo-nex/Sky/pull/96) and read caching in [#89](https://github.com/teo-nex/Sky/pull/89). See [Latest](https://github.com/teo-nex/Sky/releases/latest) for the published build.
+Give `source_set` a package pattern with a unique string, or let the worker pick one file. Pinned check inputs stay read-only. Thanks to [tohumi](https://github.com/tohumi) for [#94](https://github.com/teo-nex/Sky/pull/94), [#95](https://github.com/teo-nex/Sky/pull/95), [#96](https://github.com/teo-nex/Sky/pull/96) and read caching in [#89](https://github.com/teo-nex/Sky/pull/89).
 
 [Table calculations](docs/sky-rs-port.md#table-calculations) · [Prepare one task](docs/sky-rs-port.md#prepare-a-single-task) · [Local Responses gateway](docs/sky-rs-port.md#local-responses-gateway) · [Cache diagnostics](docs/sky-rs-port.md#chatgpt-cache-diagnostics)
 
-[Platforms](docs/PLATFORMS.md) · [Antigravity](docs/ANTIGRAVITY-TEST.ru.md) · [Architecture](docs/ARCHITECTURE.ru.md) · [Development](docs/DEVELOPMENT.ru.md) · [5.0.2 SSH study](docs/RESEARCH.md) · [Earlier studies](docs/RESEARCH-ARCHIVE.md) · [Report a bug](https://github.com/teo-nex/Sky/issues/new?template=beta-bug.md) · [MPL 2.0](LICENSE)
+[Platforms](docs/PLATFORMS.md) · [Antigravity](docs/ANTIGRAVITY-TEST.ru.md) · [Architecture](docs/ARCHITECTURE.ru.md) · [Development](docs/DEVELOPMENT.ru.md) · [SSH study](docs/RESEARCH.md) · [Earlier studies](docs/RESEARCH-ARCHIVE.md) · [Report a bug](https://github.com/teo-nex/Sky/issues/new?template=beta-bug.md) · [MPL 2.0](LICENSE)
 
 Preview the [site](site/) with `python3 -m http.server 8080 --bind 127.0.0.1 --directory site` from the repository root and open [localhost](http://127.0.0.1:8080/). [Design assets](docs/DESIGN.md)

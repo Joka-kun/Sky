@@ -95,6 +95,8 @@ SKY="$HOME/.sky-native/bin/sky-rs"
 
 The separate release `SHA256SUMS` covers the download archive. Inside the extracted archive a second `SHA256SUMS` covers the executable. If you also pass `install --sha256 DIGEST`, use the executable's digest. After installation, `verify` checks the files against the local installation receipt.
 
+<a id="upgrade-and-rollback"></a>
+
 ### Upgrade from 5.0.10
 
 Install 6.0.0 in a new directory. Complete `setup` and `doctor` there. If 5.0.10 is registered in the current Codex profile, use **the new binary** for both commands below. Set the old prefix to the actual directory on your machine. Run the second command only if the first succeeds.

@@ -199,6 +199,8 @@ SKY_CACHE_INSTRUCTIONS=client node sky-package/sky-responses-ws.mjs http://127.0
 python3 sky-package/prepare-review-input.py --project "$project" src/parser.py < review-brief.txt > review-prompt.txt
 ```
 
+<a id="обновление-и-откат"></a>
+
 ### Переход с 5.0.10
 
 Установите 6.0.0 в отдельную папку, выполните `setup` и `doctor`. Если в текущем профиле Codex подключена 5.0.10, перед регистрацией выполните обе команды **новым бинарником**. Подставьте реальный каталог старой установки.
