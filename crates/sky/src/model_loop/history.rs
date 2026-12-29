@@ -405,7 +405,7 @@ pub(super) fn append_feedback_tracked(
     Ok(())
 }
 
-// Two append-only reminders for long jobs. A reminder is optional: it cannot
+// Append-only reminders for long jobs. A reminder is optional: it cannot
 // displace task evidence, change the contract, or prevent a legal tool call.
 fn budget_stage(used: usize, limit: usize, minimum: usize) -> u8 {
     if limit < minimum || limit == usize::MAX {
@@ -475,10 +475,16 @@ pub(super) fn append_budget_notice(
         limits.max_tool_calls,
         24,
     ));
+    // A worker can consume the rest of the budget with one read batch.
+    // Once near the end, give the exact remaining count. The final one
+    // and two call submission reminders have priority in the caller.
+    let low = limits.max_tool_calls >= 48
+        && limits.max_tool_calls != usize::MAX
+        && matches!(limits.max_tool_calls.checked_sub(calls), Some(3..=8));
+    let stage = if low { 3 } else { stage };
     if stage <= notices.stage {
         return;
     }
-    notices.stage = stage;
     let mut remaining = Vec::new();
     if limits.max_turns > 0 {
         remaining.push(format!(
@@ -492,12 +498,17 @@ pub(super) fn append_budget_notice(
             limits.max_tool_calls.saturating_sub(calls)
         ));
     }
+    let advice = if low {
+        "Stay within this count across all batches. A larger batch is rejected in full. Reserve calls for the remaining changes and verification."
+    } else {
+        "Use evidence already collected. Narrow any further reads to missing facts and reserve calls to deliver and verify the requested result."
+    };
     let note = JsonValue::Object(vec![
         ("role".into(), JsonValue::String("user".into())),
         (
             "content".into(),
             JsonValue::String(format!(
-                "Sky budget remaining: {}. Use evidence already collected. Narrow any further reads to missing facts and reserve calls to deliver and verify the requested result.",
+                "Sky budget remaining: {}. {advice}",
                 remaining.join(", ")
             )),
         ),
@@ -523,6 +534,7 @@ pub(super) fn append_budget_notice(
         cache.msg_count = items.len();
         cache.canonical_len = new_len;
         notices.indices.push(new_idx);
+        notices.stage = stage;
     }
 }
 
