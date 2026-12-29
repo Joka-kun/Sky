@@ -31,8 +31,8 @@ name = 'sky-rs.exe' if os.name=='nt' else 'sky-rs'
 binary = root/name
 commit=(root/'SOURCE_COMMIT').read_text().strip()
 assert commit == sys.argv[2]
-expected=(root/'SHA256SUMS').read_text().split()[0]
-assert hashlib.sha256(binary.read_bytes()).hexdigest()==expected
+binary_sha256=(root/'SHA256SUMS').read_text().split()[0]
+assert hashlib.sha256(binary.read_bytes()).hexdigest()==binary_sha256
 prefix = root/'install'
 installed = prefix/'bin'/name
 profile = root/'codex'
@@ -63,7 +63,7 @@ def sky(*args, **kwargs):
     out=command([installed,args[0],'--base',prefix,*args[1:]],**kwargs)
     return json.loads(out.stdout or out.stderr)
 
-command([binary,'install','--prefix',prefix,'--sha256',expected])
+command([binary,'install','--prefix',prefix,'--sha256',binary_sha256])
 assert sky('verify')['ok']
 identity=json.loads(command([installed,'--version']).stdout)
 assert identity.get('source_commit') == commit, identity
@@ -405,7 +405,7 @@ with local_provider() as provider:
                 proc.wait(timeout=5)
     if system == 'Windows':
         host=root/'host-install'
-        command([binary,'install','--prefix',host,'--sha256',expected])
+        command([binary,'install','--prefix',host,'--sha256',binary_sha256])
         exe=host/'bin'/name
         command([exe,'setup','--base',host,'--engine','host','--base-url',
                  f'http://127.0.0.1:{provider.server_port}/v1','--model','fixture-demo'])
