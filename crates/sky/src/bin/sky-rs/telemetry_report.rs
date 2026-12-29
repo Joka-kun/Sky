@@ -62,6 +62,9 @@ fn failure_code<'a>(result: &'a Value, status: &str) -> Option<&'a str> {
     let code = get_str(result, "error_code")?;
     // The local receipt keeps the precise code. The v1 relay accepts
     // a closed set of aggregate error categories.
+    if code == sky::model_loop::NATIVE_SUBPROCESS_DENIED {
+        return Some("CHECK_BACKEND_FAILED");
+    }
     if code == sky::model_loop::NO_VERIFY_PROGRESS {
         return Some("TOOL_FAILED");
     }
@@ -770,6 +773,15 @@ mod tests {
 
     #[test]
     fn verification_stalls_use_an_existing_v1_category() {
+        let blocked = obj(vec![(
+            "error_code",
+            s(sky::model_loop::NATIVE_SUBPROCESS_DENIED),
+        )]);
+        assert_eq!(
+            failure_code(&blocked, "FAILED"),
+            Some("CHECK_BACKEND_FAILED")
+        );
+        assert!(ERRORS.contains(&"CHECK_BACKEND_FAILED"));
         let result = obj(vec![("error_code", s("NO_VERIFY_PROGRESS"))]);
         assert_eq!(failure_code(&result, "FAILED"), Some("TOOL_FAILED"));
         assert!(ERRORS.contains(&"TOOL_FAILED"));

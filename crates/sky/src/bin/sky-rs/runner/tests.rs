@@ -86,6 +86,7 @@ fn failure_next_step_guides_terminal_and_budget_failures_without_leaking_output(
     for code in [
         "CHECK_BACKEND_FAILED",
         sky::model_loop::NO_VERIFY_PROGRESS,
+        sky::model_loop::NATIVE_SUBPROCESS_DENIED,
         sky::model_loop::SESSION_TERMINAL,
         "TURN_BUDGET_EXCEEDED",
         "TOOL_BUDGET_EXCEEDED",

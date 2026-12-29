@@ -74,6 +74,9 @@ pub(super) fn recovery_hint(code: &str, result: &JsonValue) -> Option<&'static s
         "CHECK_BACKEND_FAILED" => {
             "Run sky-rs doctor in the launch environment and inspect check_start, check_error and check_done in the local run events."
         }
+        sky::model_loop::NATIVE_SUBPROCESS_DENIED => {
+            "The native macOS sandbox blocked a Python child process during verification. Run the same checks in a configured Podman or Docker engine. Keep the checks intact."
+        }
         sky::model_loop::NO_VERIFY_PROGRESS => {
             "Repeated check failure. Inspect last_failed_check and the affected inputs. Change the approach or supply missing fixtures before retrying. Keep the checks intact."
         }

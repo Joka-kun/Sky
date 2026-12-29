@@ -83,6 +83,29 @@ impl<'a> Failure<'a> {
         (!failed.is_empty()).then_some(Self { revision, failed })
     }
 
+    // Match the CPython process-creation frame, not arbitrary permission
+    // errors (which may be normal, repairable application failures).
+    fn subprocess_denied(&self) -> bool {
+        self.failed.iter().all(|check| {
+            matches!(check.exit, J::Number(code) if code != "0")
+                && check
+                    .stderr
+                    .rsplit_once("/subprocess.py\", line ")
+                    .is_some_and(|(_, frame)| {
+                        frame
+                            .lines()
+                            .next()
+                            .is_some_and(|line| line.ends_with("in _execute_child"))
+                            && frame
+                                .lines()
+                                .nth(1)
+                                .is_some_and(|line| line.trim() == "self.pid = _fork_exec(")
+                            && frame.lines().last()
+                                == Some("PermissionError: [Errno 1] Operation not permitted")
+                    })
+        })
+    }
+
     fn same_checks(&self, other: &Self) -> bool {
         self.failed
             .iter()
@@ -106,6 +129,13 @@ pub(super) fn remember(hints: &mut Vec<(usize, &'static str)>, history: &J, hint
 }
 
 pub(super) fn review(turns: &[Outcome]) -> Result<Option<&'static str>, &'static str> {
+    review_with_backend(turns, crate::command::uses_macos_sandbox())
+}
+
+fn review_with_backend(
+    turns: &[Outcome],
+    native: bool,
+) -> Result<Option<&'static str>, &'static str> {
     if super::stalled_on_read(turns) {
         return Err("NO_READ_PROGRESS");
     }
@@ -136,6 +166,12 @@ pub(super) fn review(turns: &[Outcome]) -> Result<Option<&'static str>, &'static
                 && check.stderr.is_empty()
         });
         return Ok(silent_failure.then_some(SILENT_FAILURE));
+    }
+    // The native profile disallows spawning. Two independent full
+    // receipts for the same checks suffice even if a source edit changed
+    // the revision or temporary path. Never bypass or relax isolation.
+    if native && rounds[..2].iter().all(Failure::subprocess_denied) {
+        return Err(super::NATIVE_SUBPROCESS_DENIED);
     }
     // Four identical receipts, or three trips around the same two revisions.
     // A changed diagnostic or new candidate can still make useful progress.
@@ -200,6 +236,41 @@ mod tests {
 
     fn fail(revision: u32) -> Outcome {
         attempt(revision, "qa", "missing anchor", false)
+    }
+
+    #[test]
+    fn native_spawn_diagnosis_requires_two_matching_full_python_failures() {
+        let denied = |rev| {
+            attempt(
+                rev,
+                "qa",
+                r#"File \"/lib/python3.15/subprocess.py\", line 2086, in _execute_child\n    self.pid = _fork_exec(\n    args)\nPermissionError: [Errno 1] Operation not permitted\n"#,
+                false,
+            )
+        };
+        assert_eq!(review_with_backend(&[denied(1)], true), Ok(None));
+        assert_eq!(
+            review_with_backend(&[denied(1), denied(2)], true),
+            Err(super::super::NATIVE_SUBPROCESS_DENIED)
+        );
+        assert_eq!(
+            review_with_backend(&[denied(1), denied(2)], false),
+            Ok(Some(INSPECT))
+        );
+        let permission = attempt(
+            1,
+            "qa",
+            "PermissionError: [Errno 1] Operation not permitted",
+            false,
+        );
+        assert_eq!(
+            review_with_backend(&[permission, denied(2)], true),
+            Ok(Some(INSPECT))
+        );
+        assert_eq!(
+            review_with_backend(&[denied(1), attempt(2, "qa", "", true), denied(3)], true),
+            Ok(None)
+        );
     }
 
     #[test]
