@@ -388,6 +388,14 @@ pub(super) fn compile_briefing_messages(
             .all(|path| !draft.inputs.contains(path))
     {
         system_instructions.push_str("\nNo write target appears in the input list. For a requested new file, use code_change create directly. Do not spend a read on a file known to be missing. If it already exists, read it before editing.");
+    } else if !bounded_inputs
+        && !grouped_inputs
+        && draft
+            .write_scope
+            .iter()
+            .any(|path| !draft.inputs.contains(path))
+    {
+        system_instructions.push_str("\nFor a requested new file listed only in write_scope, call code_change create directly. Do not batch speculative reads of new paths with existing inputs. If a target already exists, read it before editing.");
     }
     // A prose spec for a multi-file implementation often contains examples.
     // Keep the computation manual available on demand, out of the default plan.

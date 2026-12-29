@@ -559,6 +559,7 @@ fn multi_file_implementation_keeps_the_contract_and_defers_calculator_details() 
         .as_str()
         .unwrap();
     assert!(system.contains("working first part"));
+    assert!(system.contains("new file listed only in write_scope"));
     assert!(system.contains("Batch the first read"));
     assert!(system.contains("STALE_READ"));
     assert!(system.contains("complete:true"));
