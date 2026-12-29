@@ -112,6 +112,41 @@ pub(super) fn repeated_invalid_compute(turns: &[one_turn::Outcome]) -> Option<&'
     }
 }
 
+// Long investigations sometimes restart after the first patch. Suggest a
+// check before another broad scan. Verification and submission stay explicit.
+pub(super) fn check_after_investigation(turns: &[one_turn::Outcome]) -> Option<&'static str> {
+    let (latest, earlier) = turns.split_last()?;
+    let edited = |t: &one_turn::Outcome| {
+        t.tool_calls
+            .iter()
+            .zip(&t.tool_results)
+            .any(|(call, result)| {
+                matches!(call.name.as_str(), "code_change" | "code_write")
+                    && result.get("ok").and_then(JsonValue::as_bool) == Some(true)
+            })
+    };
+    if !edited(latest)
+        || earlier.iter().any(edited)
+        || turns
+            .iter()
+            .flat_map(|t| &t.tool_calls)
+            .any(|c| c.name == "code_verify")
+        || latest
+            .tool_results
+            .iter()
+            .any(|r| r.get("ok").and_then(JsonValue::as_bool) != Some(true))
+    {
+        return None;
+    }
+    let inspected = earlier
+        .iter()
+        .flat_map(|t| &t.tool_calls)
+        .filter(|c| matches!(c.name.as_str(), "code_read" | "code_search"))
+        .take(24)
+        .count();
+    (inspected == 24).then_some("You have already inspected many sources and made a change. Check this revision with code_verify before another broad scan. Use complete:true only if all requested work is done. If work remains, use the diagnostics to target the next edit. Keep all checks intact.")
+}
+
 // Warn only as a batch crosses a threshold, never on every later request.
 pub(super) fn read_pressure(turns: &[one_turn::Outcome]) -> Option<&'static str> {
     let current = turns.last()?.tool_calls.len();
@@ -128,7 +163,7 @@ pub(super) fn read_pressure(turns: &[one_turn::Outcome]) -> Option<&'static str>
     }
     let previous = reads.saturating_sub(current);
     [24, 48, 72].iter().any(|&limit| previous < limit && limit <= reads)
-        .then_some("Long read sequences can displace earlier pages. Reuse the evidence you already have. If ready, make the first focused change now. For any missing definition use code_search and read only the relevant lines. Save calls for tests and verification.")
+        .then_some("Long read sequences can displace earlier pages. Reuse the evidence you already have. If you have made changes, check them with code_verify before further investigation. Otherwise make a focused change when ready. For any missing definition use code_search and read only the relevant lines. Save calls for tests and verification.")
 }
 
 #[cfg(test)]
@@ -166,22 +201,53 @@ mod tests {
         }
     }
 
+    fn attempt(tool: &str, ok: bool) -> one_turn::Outcome {
+        let mut t = exhausted();
+        t.error = None;
+        t.tool_calls.push(crate::stream_turn::ToolCall {
+            id: "c".into(),
+            index: 0,
+            name: tool.into(),
+            arguments: JsonValue::Object(vec![]),
+        });
+        t.tool_results
+            .push(json::parse(&format!(r#"{{"ok":{ok},"code":"INVALID_ARGUMENTS"}}"#)).unwrap());
+        t
+    }
+
+    #[test]
+    fn only_first_successful_edit_after_extensive_reads_suggests_a_check() {
+        let history = || {
+            (0..24)
+                .map(|_| attempt("code_read", true))
+                .collect::<Vec<_>>()
+        };
+        let mut t = history();
+        t.push(attempt("code_change", false));
+        assert_eq!(check_after_investigation(&t), None);
+        t.push(attempt("code_change", true));
+        assert!(
+            check_after_investigation(&t)
+                .unwrap()
+                .contains("code_verify")
+        );
+        t.push(attempt("code_write", true));
+        assert_eq!(check_after_investigation(&t), None);
+        let mut mixed = history();
+        let mut edit = attempt("code_write", true);
+        let mut verify = attempt("code_verify", true);
+        edit.tool_calls.append(&mut verify.tool_calls);
+        edit.tool_results.append(&mut verify.tool_results);
+        mixed.push(edit);
+        assert_eq!(check_after_investigation(&mixed), None);
+        assert_eq!(
+            check_after_investigation(&[attempt("code_change", true)]),
+            None
+        );
+    }
+
     #[test]
     fn repeat_guidance_stops_after_progress_and_ignores_other_tools() {
-        let attempt = |tool: &str, ok: bool| {
-            let mut t = exhausted();
-            t.error = None;
-            t.tool_calls.push(crate::stream_turn::ToolCall {
-                id: "c".into(),
-                index: 0,
-                name: tool.into(),
-                arguments: JsonValue::Object(vec![]),
-            });
-            t.tool_results.push(
-                json::parse(&format!(r#"{{"ok":{ok},"code":"INVALID_ARGUMENTS"}}"#)).unwrap(),
-            );
-            t
-        };
         let invalid = || attempt("code_compute", false);
         assert!(repeated_invalid_compute(&[invalid()]).is_none());
         assert!(repeated_invalid_compute(&[invalid(), invalid()]).is_some());
