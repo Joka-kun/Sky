@@ -1,35 +1,51 @@
 <h1 align="center"><img src="site/assets/sky-logo.svg" width="160" alt="Sky"></h1>
 
-<p align="center"><strong>Keep your best model in charge. Spend less on code and pull request reviews.</strong></p>
+<p align="center"><strong>Keep your favorite Codex model. Get a tested patch. Spend less on API calls.</strong></p>
 <p align="center"><a href="#install">Install Sky 6.0.0</a> · <a href="docs/pr-review.md">Review a PR</a> · <a href="docs/BENCHMARKS.md">Measure your savings</a> · <a href="README.ru.md">Русский</a></p>
 
-**Sky is a coding tool for Codex and other MCP agents.** Your agent sets the goal. Sky gives a lower-cost model the files it needs, runs your checks in a separate copy and returns a patch or a review report. You decide what to apply. You can also use `sky-rs` from the terminal.
+**Sky 6.0.0 helps Codex and other MCP agents write code, fix bugs and review pull requests.** Your main model makes the decisions. Sky gives a lower-cost model the files it needs, runs checks in a separate copy and returns a patch or review report. You choose what to apply.
 
-**[Sky 6.0.0](docs/SKY-6.0.0.md)** gives the worker up to **24,000 tokens per response** on new installs. It can start with several files and keep more of the request prefix intact after edits so the provider can reuse cached input. The downloads run Classic. [Turbo](crates/sky-turbo/README.md) is a separate experimental build.
-
-## 5.0.8 RC4 study · 74.44% lower estimated API cost with 48/48 passes on both sides
-
-**Teo, the author of Sky, confirmed the savings with no loss of quality on the [main 5.0.8 RC4 test](docs/RESULTS.md).** We kept Codex on Astra 6.3 High and added Sky with Luna 6 High. Estimated cost per accepted run fell from **3.82¢ to 0.98¢**. Sky cut the estimated cost by at least half in every pair.
+**Sky’s author measured 74.44% lower estimated API cost with the same 48/48 pass rate on the [Sky 5.0.8 RC4 main test](docs/RESULTS.md).** Cost per accepted run fell from **3.82¢ to 0.98¢**, including both models and actual cache hits.
 
 [![Codex solo $1.83584, Codex with Sky $0.46918 including the worker. Both passed 48 of 48.](site/assets/sky-control.svg)](docs/RESULTS.md)
 
-We ran 24 prepared tasks in both orders. Prices include the main agent, the worker and actual cache hits. Total time rose 18.51%. The short SkyBench and TeoBench selection saved **77.11%** at 11/11 each. Small Click fixes in ordinary Codex saved **3.20%** at 10/10 each. An extra autocomplete check put Sky at 9/10 on Click.
+## Try Sky Auto
 
-[Compare all three tests](docs/RESULTS.md) · [Usage data](research/sky-5.0.8-rc4.json) · [Calculate your own API costs](docs/BENCHMARKS.md)
+> Search broke. When I clear the query, the list stays empty. Find the cause, fix it and show me the test.
 
-## Try it in Codex
+Once you [install Sky](#install) and approve the hook in `/hooks`, that’s all you need to say. **Sky 6 uses Auto by default.** Describe the problem in your own words. You can leave the file selection and the handoff to Codex.
 
-**Fix a bug**
+1. **Codex** finds the cause and decides what an empty query should return.
+2. **Sky** gets the relevant files and a focused check. The worker fixes the filter in a separate copy and runs the test.
+3. **Codex** checks the patch against the request and shows the result. Save a full second review for risk or gaps in coverage.
 
-> Use Sky to fix the empty filter case in `search.py`. Only that file may change. Pin `test_search.py` as a check input. Run `python3 -B -m unittest test_search`. Show the diff and the test result.
+Your agent can bring Sky in midway through a bigger task, even for one typo on a website. The main agent owns architecture, decisions and acceptance. Design, images and 3D require an explicit assignment to Sky.
 
-**Review a pull request**
+## Five shortcuts for Codex
 
-> Review this PR with Sky. Check pagination and empty inputs. Give me one report with the file, line, impact and steps to reproduce each issue. Leave the code unchanged.
+| Skill | Try asking |
+| --- | --- |
+| `$sky` | Handle empty CSV imports and test with a file that has only a header row. |
+| `$sky-review` | Check this PR for pagination gaps. Give me the file, line and steps to reproduce each issue. Leave the code unchanged. |
+| `$sky-cost` | Compare these runs at my rates. Show input, output, cache hits, time and API cost for both models including retries. |
+| `$sky-doctor` | Find out why the check won’t start and show me the first step to fix it. |
+| `$sky-info` | How do I connect Sky to my project? |
 
-**Check the cost**
+**[Also in Sky 6](docs/SKY-6.0.0.md)** · New Classic installs allow up to **24,000 tokens per response**. Workers can start with several files and keep more of the request prefix intact for cache reuse after edits. Upgrades keep your configured limit. Downloads run Classic. Experimental [Turbo](crates/sky-turbo/README.md) builds separately.
 
-> Compare my solo and Sky runs using these receipts and rates. Show pass counts, time, cache hits, API cost by model and total savings in dollars and percent. Include retries.
+## How much can you save?
+
+Teo, the author of Sky, compared clean Codex on Astra 6.3 High with the same model plus Sky on Luna 6 High. The main test ran 24 prepared tasks in both orders. Estimated API cost fell by at least half in every pair. Total time rose 18.51%.
+
+| Sky 5.0.8 RC4 study | Codex | Codex + Sky | API savings |
+| --- | ---: | ---: | ---: |
+| Main test | 48/48 | 48/48 | **74.44%** |
+| Short SkyBench and TeoBench | 11/11 | 11/11 | **77.11%** |
+| Small Click fixes in ordinary Codex | 10/10 | 10/10 | **3.20%** |
+
+An extra autocomplete check put Sky at 9/10 on Click. To measure Sky 6 on your own project, give `$sky-cost` receipts from both runs and your rates.
+
+[Full results](docs/RESULTS.md) · [Usage data](research/sky-5.0.8-rc4.json) · [Measure your savings](docs/BENCHMARKS.md)
 
 ## What can I give Sky?
 
@@ -43,7 +59,7 @@ We ran 24 prepared tasks in both orders. Prices include the main agent, the work
 | Analyze logs, reconcile a table or check calculations | A script or structured answer tested against the supplied inputs |
 | Update docs, build scripts or automation | A finished file and the result of a relevant check |
 
-**Design and 3D** need someone who can see and judge composition, lighting and form. Give the small worker concrete parts such as UI code, dimension checks, an export script or scene validation. Keep final visual decisions with a person or a visual reviewer.
+**Design, images and 3D** need someone who can see and judge composition, lighting and form. Give the small worker concrete parts such as UI code, dimension checks, an export script or scene validation. Keep final visual decisions with a person or a visual reviewer.
 
 ## Why Luna 6?
 
@@ -90,11 +106,7 @@ test "$ARCHIVE" = sky-native-0.1.0-beta.6.0.0-macos-arm64.tar.gz && test -f "$AR
 
 Check that `doctor` reports `"ok": true`. Start a fresh Codex session and look for `sky_delegate`.
 
-**Sky Auto is the default.** After [registering in Codex](docs/sky-rs-port.md#configure-a-check-engine-and-model), open `/hooks`, review `sky-info-hook` and trust it. Try “Tidy up the checkout page.” The parent investigates and brings Sky in as soon as it finds a concrete task, even a single typo.
-
-The parent owns architecture, decisions and acceptance. Design, images and 3D require an explicit request to use Sky for that work. Say “without Sky” for a one-off opt-out. Start Codex with `SKY_DELEGATION=ask` to confirm each handoff or `manual` for explicit assignments only.
-
-Use `$sky` for work, `$sky-review` for PRs, `$sky-cost` for cache-aware comparisons, `$sky-doctor` for diagnostics and `$sky-info` for help.
+Review and trust `sky-info-hook` in `/hooks`. Say “without Sky” to skip delegation for one task. Launch Codex with `SKY_DELEGATION=ask` to confirm each handoff or `SKY_DELEGATION=manual` for explicit assignments only.
 
 For another MCP client, `agent-config` prints settings. Use Docker or Podman on Linux x64. For external checks on Windows x64, choose Docker Desktop or [Docker in WSL2](docs/sky-rs-port.md#docker-in-wsl2). With [SSH](docs/sky-rs-port.md#try-the-ssh-workflow), leave the project and dependencies on a Linux server. Selected files can reach the model provider. Share only approved data.
 

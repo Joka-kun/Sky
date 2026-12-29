@@ -8,6 +8,8 @@
 
 ## What changes for a coding agent
 
+- **Sky Auto** is the default in Codex. After registration, review `sky-info-hook` in `/hooks`. The hook reminds the agent to look for concrete work as it learns about the task. The agent makes the handoff decision. Say “without Sky” to skip it. The [five skills](../README.md#five-shortcuts-for-codex) cover implementation, PR review, costs, setup and help.
+- Run `sky-rs telemetry diagnose --days 7` for local failure counts by code and model attempt. [Telemetry](TELEMETRY.md) is on by default and can be disabled at install with `--no-telemetry` or later with `sky-rs telemetry off`. The new breakdown adds counters only.
 - Classic keeps older tool results in the request until the context budget requires compaction. When the history fills up, it preserves more of the initial reads. This gives the provider a longer matching prefix to cache. Cache hits depend on the workload and provider.
 - The worker gets more specific feedback on invalid read ranges, task definitions and repeated checks. It can recover from context overflow and see how many calls remain before starting a large batch.
 - If a check tool is missing, Sky keeps the required check. If a task is cancelled, Sky checks the cancellation again before transferring files. The CLI keeps the evidence needed to inspect or undo an applied change even if writing the final response fails.
@@ -48,6 +50,8 @@ Earlier benchmarks apply to the builds named in those reports. Measure both agen
 
 **По умолчанию работает Classic.** Обычный пакет устанавливает `sky-rs`. Существующее подключение MCP продолжает работать через него. [Turbo](../crates/sky-turbo/README.md) собирается отдельно. Автоматического переключения между движками нет.
 
+- **Sky Auto** включён по умолчанию в Codex. После регистрации проверьте `sky-info-hook` в `/hooks`. Хук напоминает агенту подключать Sky по мере уточнения задачи. Решение принимает агент. Для разового отказа скажите «без Ская». Для кода, ревью PR, расчёта расходов, диагностики и справки доступны [пять навыков](../README.ru.md#пять-команд-для-codex).
+- Команда `sky-rs telemetry diagnose --days 7` показывает локальные ошибки по кодам и попыткам вызова модели. [Телеметрия](TELEMETRY.ru.md) включена по умолчанию. Отключите её при установке флагом `--no-telemetry` или позже командой `sky-rs telemetry off`. Новая разбивка добавляет только счётчики.
 - Classic сохраняет результаты инструментов в запросе, пока хватает контекста. При сжатии он дольше сохраняет начало истории чтений. Так провайдер может повторно использовать больше входных токенов из кеша. Доля попаданий зависит от модели и задачи.
 - Воркер получает подсказки при ошибках в задании, неверных диапазонах чтения и повторных провалах проверок. Он может восстановить историю после переполнения контекста и заранее оценить, хватит ли вызовов на серию действий.
 - Если инструмента для обязательной проверки нет, Sky сохраняет требование. Перед переносом правок Sky повторно проверяет отмену. Если CLI не смог вывести итог, данные о применении и откате остаются доступны.
