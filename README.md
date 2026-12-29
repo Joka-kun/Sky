@@ -90,7 +90,11 @@ test "$ARCHIVE" = sky-native-0.1.0-beta.6.0.0-macos-arm64.tar.gz && test -f "$AR
 
 Check that `doctor` reports `"ok": true`. Start a fresh Codex session and look for `sky_delegate`.
 
-In **6.0.0**, [Codex registration](docs/sky-rs-port.md#configure-a-check-engine-and-model) adds `$sky-info` and a local hook. **Open `/hooks`, review `sky-info-hook` and trust it once.** Mention Sky to load the five-line guide automatically. Try “How can Sky review this PR?” or “Compare my solo and Sky API costs, including cache hits.” You can also call `$sky-info` directly.
+**Sky Auto is the default.** After [registering in Codex](docs/sky-rs-port.md#configure-a-check-engine-and-model), open `/hooks`, review `sky-info-hook` and trust it. Try “Tidy up the checkout page.” The parent investigates and brings Sky in as soon as it finds a concrete task, even a single typo.
+
+The parent owns architecture, decisions and acceptance. Design, images and 3D require an explicit request to use Sky for that work. Say “without Sky” for a one-off opt-out. Start Codex with `SKY_DELEGATION=ask` to confirm each handoff or `manual` for explicit assignments only.
+
+Use `$sky` for work, `$sky-review` for PRs, `$sky-cost` for cache-aware comparisons, `$sky-doctor` for diagnostics and `$sky-info` for help.
 
 For another MCP client, `agent-config` prints settings. Use Docker or Podman on Linux x64. For external checks on Windows x64, choose Docker Desktop or [Docker in WSL2](docs/sky-rs-port.md#docker-in-wsl2). With [SSH](docs/sky-rs-port.md#try-the-ssh-workflow), leave the project and dependencies on a Linux server. Selected files can reach the model provider. Share only approved data.
 

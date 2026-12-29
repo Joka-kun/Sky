@@ -833,12 +833,7 @@ pub fn serve(base: &Path, opts: &Opts) -> Result<i32, String> {
                             "capabilities",
                             util::obj(vec![("tools", util::obj(vec![]))]),
                         ),
-                        (
-                            "instructions",
-                            util::s(
-                                "Call sky_delegate once. Await the receipt without polling. Reuse passed checks. Expand review for risk, coverage gaps or explicit requirements. For questions about Sky see https://github.com/teo-nex/Sky#readme",
-                            ),
-                        ),
+                        ("instructions", util::s(super::info_hook::guidance())),
                     ]),
                 )
             }

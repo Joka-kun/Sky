@@ -121,7 +121,12 @@ impl NativeClient {
 // Codex filters the stdio environment. Forward names only, so neither the
 // optional prefix path nor the user's privacy preferences are persisted.
 pub(super) fn forward_codex_env(env: &mut Vec<String>) {
-    for name in ["DO_NOT_TRACK", "SKY_TELEMETRY", "SKY_PREFIX_READ"] {
+    for name in [
+        "DO_NOT_TRACK",
+        "SKY_TELEMETRY",
+        "SKY_PREFIX_READ",
+        "SKY_DELEGATION",
+    ] {
         if !env.iter().any(|key| key == name) {
             env.push(name.into());
         }
@@ -338,7 +343,11 @@ fn record_profile(
             wait_origin.map(util::s).unwrap_or(JsonValue::Null),
         ),
     ]);
-    for key in [info_skill::KEY, info_hook::KEY] {
+    for key in info_skill::ALL
+        .iter()
+        .map(|s| s.key)
+        .chain([info_hook::KEY])
+    {
         if let Some(value) = old.as_ref().and_then(|(r, _)| r.get(key)) {
             util::set_field(&mut record, key, value.clone());
         }
@@ -448,9 +457,7 @@ pub fn configure(base: &Path, opts: &Opts) -> Result<JsonValue, String> {
         ("client_loaded", util::s("unverified")),
         (
             "prompt",
-            util::s(sky::mcp_server::codex_terminal_call(
-                "Call sky_delegate once with the absolute project, scope and focused checks. Inspect the receipt and relevant diff. Expand review only for risk, gaps or requirements. Never auto-apply.",
-            )),
+            util::s(sky::mcp_server::codex_terminal_call(&info_hook::guidance())),
         ),
     ]);
     if opts.flag("codex") {

@@ -659,8 +659,9 @@ Clear this installation's ChatGPT session and attempt remote revocation.
         "sky-info-hook" => {
             r#"usage: sky-rs sky-info-hook
 
-Read one Codex UserPromptSubmit JSON event from stdin. Add the bundled
-sky-info instructions on Sky prompts only. No network or delegation.
+Read one Codex UserPromptSubmit event. Give the parent a short routing hint
+even for abstract prompts. Sky mentions also get sky-info. No network or delegation.
+SKY_DELEGATION selects auto (default), ask or manual.
 "#
         }
         "agent-config" => {
@@ -672,7 +673,8 @@ managed entries are removed. The installation and run history stay in place.
 
 Print MCP settings for this installation. --client prints a native configuration fragment
 for pi, omp, hermes, dsh, opencode or command-code. --codex registers Sky MCP,
-the short sky-info skill and its UserPromptSubmit hook in the current profile.
+sky, sky-review, sky-doctor, sky-cost, sky-info and the UserPromptSubmit hook.
+Sky Auto is the default. Set SKY_DELEGATION=ask or manual before starting Codex.
 Check info_skill.status and info_hook.status. Review the hook in /hooks after
 restart. Sky preserves custom skills and leaves hook trust to you.
 For enabled Code Mode, registrations default unset exec waits to 300s profile-wide.
@@ -763,7 +765,7 @@ to estimate both arms offline, including reported cache hits and worker usage.
 "#
         }
         "telemetry" => {
-            r#"usage: sky-rs telemetry [status|off|on|preview|local] [--base DIR]
+            r#"usage: sky-rs telemetry [status|off|on|preview|local|diagnose] [--base DIR]
 
 status   show the effective choice and latest delivery attempt, without connecting
 off      stop uploads, discard the installation key, remember off for future installs
@@ -771,6 +773,8 @@ on       enable for future tasks, using a fresh key after an opt-out
 preview  show the report eligible to be sent, without uploading it
 local    inspect local run receipts, including periods with telemetry off
          [--days 1..30] [--logs] (never uploads)
+diagnose local failures by code, observed model attempts, delivery and usage
+         coverage [--days 1..30]. Includes offline periods. Never uploads.
 
 Reports go to nexcoreai.ru (Russia) after tasks. They include a random key,
 version, OS, outcomes, hour, durations, error codes, usage and cache counters.
@@ -787,7 +791,7 @@ Noninteractive installs use the saved default. Pass --no-telemetry to disable.
 After tasks, Sky sends usage and error counters to nexcoreai.ru (Russia).
 Run sky-rs telemetry --help for details. Disable later with sky-rs telemetry off.
 
-Install the current executable and skills/sky-info/SKILL.md into a new private
+Install the current executable and five skills (including skills/sky-info/SKILL.md) into a new private
 absolute prefix. --sha256 checks the running binary before installation.
 Run agent-config --codex after setup to register them in a Codex profile.
 With --configure choose setup options here, including --provider, --headless

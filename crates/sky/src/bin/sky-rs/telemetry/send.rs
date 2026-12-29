@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub(super) const LOCK: &str = "telemetry.lock";
-pub(super) const QUEUE: &str = "telemetry-queue.lock";
+const QUEUE: &str = "telemetry-queue.lock";
 const LAST: &str = "telemetry-delivery.json";
 const COOLDOWN: u64 = 65;
 const GRACE: Duration = Duration::from_millis(1500);
@@ -108,17 +108,35 @@ fn lease(base: &Path, name: &str) -> Option<Lease> {
     Some(Lease(file))
 }
 
+pub(super) fn queue_name(secret: &str) -> String {
+    format!("telemetry-queue-{}.lock", ticket(secret, "queue"))
+}
+
+fn queue_lease(base: &Path, secret: &str) -> Option<Lease> {
+    let name = queue_name(secret);
+    // Previous installations only have a fixed queue. Never fall back
+    // because of contention on an existing queue.
+    if base.join(&name).try_exists().ok()? {
+        lease(base, &name)
+    } else {
+        lease(base, QUEUE)
+    }
+}
+
 pub(crate) fn schedule(base: &Path, run: &Path, eligibility: Option<&str>) {
     let Some(tag) = eligibility else {
         return;
     };
-    if super::start(base, run).as_deref() != Some(tag) {
+    let (Some(secret), Some(id)) = (key(base), run.file_name().and_then(|v| v.to_str())) else {
+        return;
+    };
+    if ticket(&secret, id) != tag {
         return;
     }
     // A queued helper will enumerate this already committed run. Probe
     // without waiting, then drop the probe before starting a child. The
     // child takes the actual lease, resolving concurrent launches.
-    if lease(base, QUEUE).is_none() {
+    if queue_lease(base, &secret).is_none() {
         return;
     }
     let Ok(exe) = std::env::current_exe() else {
@@ -170,7 +188,7 @@ pub(crate) fn background(base: &Path) -> Option<()> {
     if std::env::current_exe().ok()?.canonicalize().ok()? != installed {
         return None;
     }
-    flush(base, &secret, lease(base, QUEUE)?, transmit)
+    flush(base, &secret, queue_lease(base, &secret)?, transmit)
 }
 
 fn flush(
@@ -187,7 +205,7 @@ fn flush(
     })?;
     if retry {
         // A newer completion may already own the retry. Never start a loop.
-        deliver(base, secret, lease(base, QUEUE)?, upload)?;
+        deliver(base, secret, queue_lease(base, secret)?, upload)?;
     }
     Some(())
 }
@@ -351,7 +369,7 @@ mod tests {
         complete(1);
         // Enter the last seconds of a real cooldown. No test URL or request.
         mark(base, &secret, now() - COOLDOWN + 2, "sent").unwrap();
-        let queue = lease(base, QUEUE).unwrap();
+        let queue = queue_lease(base, &secret).unwrap();
         std::thread::scope(|scope| {
             let next = scope.spawn(|| {
                 deliver(base, &secret, queue, |_, _, _, payload, _| {
@@ -364,7 +382,7 @@ mod tests {
                         .map(|r| r.get("done").unwrap().as_u64().unwrap())
                         .sum::<u64>();
                     assert_eq!(done, 2);
-                    assert!(lease(base, QUEUE).is_some());
+                    assert!(queue_lease(base, &secret).is_some());
                     Some(Outcome::Sent)
                 })
             });
@@ -374,7 +392,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(10));
             }
             complete(2);
-            assert!(lease(base, QUEUE).is_none());
+            assert!(queue_lease(base, &secret).is_none());
             assert_eq!(next.join().unwrap(), Some(()));
         });
         assert_eq!(
@@ -434,15 +452,19 @@ mod tests {
         let tmp = util::TempDir::new().unwrap();
         let base = tmp.path();
         super::super::store(base, true).unwrap();
-        let old = lease(base, QUEUE).unwrap();
-        assert!(lease(base, QUEUE).is_none());
+        let secret = super::super::stored_key(base).unwrap();
+        let old = queue_lease(base, &secret).unwrap();
+        assert!(queue_lease(base, &secret).is_none());
         super::super::store(base, false).unwrap();
         super::super::store(base, true).unwrap();
-        let active = lease(base, QUEUE).unwrap();
+        let new = super::super::stored_key(base).unwrap();
+        assert_ne!(queue_name(&secret), queue_name(&new));
+        assert!(!queue_name(&new).contains(&new));
+        let active = queue_lease(base, &new).unwrap();
         drop(old);
-        assert!(lease(base, QUEUE).is_none());
+        assert!(queue_lease(base, &new).is_none());
         drop(active);
-        assert!(lease(base, QUEUE).is_some());
+        assert!(queue_lease(base, &new).is_some());
     }
 
     #[cfg(unix)]

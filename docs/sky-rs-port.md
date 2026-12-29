@@ -262,18 +262,30 @@ Register the installed binary once per client. Open a new session after merging 
 
 | Parent | Registration |
 | --- | --- |
-| Codex | `agent-config --codex` updates the profile and installs `sky-info` and its prompt hook |
+| Codex | `agent-config --codex` updates the profile and installs five Sky skills and a prompt hook |
 | Pi, Oh My Pi, DSH, Hermes, OpenCode, Command Code | `agent-config --client pi --compact-replies` prints a fragment. Substitute `pi`, `omp`, `dsh`, `hermes`, `opencode` or `command-code` |
 
-In Sky 6.0.0, `install` bundles [a short reference skill](../crates/sky/skills/sky-info/SKILL.md) at `skills/sky-info/SKILL.md` inside the prefix. Only `agent-config --codex` registers it under the current `CODEX_HOME` or `~/.codex`. Plain `agent-config` only prints settings. Other skill-aware clients can import the bundled file manually.
+`install` bundles [five skills](../crates/sky/skills). Only `agent-config --codex` registers them under the current `CODEX_HOME` or `~/.codex`. Plain `agent-config` only prints settings. Other clients can import the bundled files manually. The registration result includes `info_skill.status` for `$sky-info` and `info_skill.additional` for the other skills. Existing directories and edited skills are preserved.
 
 - `info_skill.status = installed` records the file on disk. Check `$sky-info` and `sky_delegate` in a new client session.
 - `preserved` means an existing skill directory was left alone. Compare it with the bundled file.
 - `unavailable` means MCP registration succeeded but the skill could not be written. Inspect the reported path and permissions.
 
-**Automatic activation.** When `info_hook.status` is `registered`, open [`/hooks`](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks), check the installed `sky-rs sky-info-hook` command and trust it. Try “Can Sky review this PR?” or “Show my API costs with and without Sky, including cache hits.” To turn automatic activation off, disable that hook in `/hooks`. You can still call `$sky-info` directly.
+**Auto is the default.** When `info_hook.status` is `registered`, open [`/hooks`](https://learn.chatgpt.com/docs/hooks#review-and-trust-hooks), review the installed `sky-rs sky-info-hook` command and trust it. In a new session try “Look over checkout and fix typos.”
 
-Codex sends each prompt to this local `UserPromptSubmit` command. It adds the five bundled lines when you mention Sky, Скай or SkyBench. It stays silent on unrelated prompts and explicit `$sky-info` calls. The hook never stores the prompt, contacts a provider or dispatches work. The parent can follow the GitHub links when answering questions. Editing, removing or disabling the profile skill also silences the hook.
+The local `UserPromptSubmit` hook supplies a short instruction even for broad requests without a Sky mention. After discovery and at each new step the parent delegates authorized, checkable work, down to a single typo. Architecture, decisions and acceptance stay with the parent. Delegate design, images and 3D only when the user explicitly assigns them to Sky. Separate independent text or code in mixed requests. Only use inputs authorized for the provider.
+
+The hook never stores the prompt, contacts a provider or dispatches work. The client decides what to run. Product mentions also load the reference guide. Explicit skill calls skip duplicate injection. Disabling the hook in `/hooks` stops the hint. MCP instructions remain available.
+
+| Mode | How to use it |
+| --- | --- |
+| Auto | Default. Say “without Sky” for one task. |
+| Ask | Set `SKY_DELEGATION=ask` before starting Codex for confirmation before delegation. |
+| Manual | Set `SKY_DELEGATION=manual` for explicit assignments only. |
+
+These modes guide the parent. They do not change tool permissions. Restart the client after changing its environment. A custom MCP launcher can opt in by setting `SKY_HOOK_LAUNCHER` under `mcp_servers.sky.env` to the absolute `command` path and retaining the exact `serve --session-projects --base` arguments for this installation. Hook trust remains a user choice.
+
+Use `$sky` to delegate a task, `$sky-review` for a pinned PR diff, `$sky-cost` for a measured comparison including cache costs, `$sky-doctor` for offline diagnosis and `$sky-info` for product questions.
 
 Registration appends one group to `hooks.json` or uses `config.toml` when the profile already declares hooks there. See `info_hook.file`. Sky leaves existing trust and enablement settings alone. A `preserved` status indicates a pre-existing, edited or removed hook. A `skipped` status means Sky does not own the active skill. For `unavailable`, check the reported file error. Uninstall removes only the owned, unchanged hook and skill. A different installation's MCP entry and skill stay in place.
 

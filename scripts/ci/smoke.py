@@ -180,7 +180,8 @@ with local_provider() as provider:
     group,=json.loads((profile/'hooks.json').read_bytes())['hooks']['UserPromptSubmit']
     handler,=group['hooks']
     assert handler['type']=='command' and handler['command'].endswith(' sky-info-hook')
-    for prompt, expected in [('Review this PR with Sky',True), ('Explain the sky line',False),
+    for prompt, expected in [('Review this PR with Sky',True), ('Explain the sky line','auto'),
+                             ('продолжи','auto'), ('исправь опечатку на сайте','auto'), ('без Ская',False),
                              ('Что такое Скай?',True), ('$sky-info',False)]:
         event=json.dumps({'hook_event_name':'UserPromptSubmit','prompt':prompt}).encode()
         run=subprocess.run(handler['command'],input=event,capture_output=True,env=env,
@@ -190,7 +191,8 @@ with local_provider() as provider:
             response=json.loads(run.stdout)['hookSpecificOutput']
             assert response['hookEventName']=='UserPromptSubmit'
             body=(prefix/skill).read_text(encoding="utf-8").split('\n---\n',1)[1].strip()
-            assert response['additionalContext'].endswith(body)
+            assert response['additionalContext'].startswith("Sky Auto")
+            assert response['additionalContext'].endswith(body) == (expected is True)
         else:
             assert not run.stdout
     report('agent-config',idempotent=True,existing_settings_preserved=True,info_skill_installed=True,

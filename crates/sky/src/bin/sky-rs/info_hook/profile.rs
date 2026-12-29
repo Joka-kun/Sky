@@ -160,10 +160,13 @@ pub(crate) fn register(base: &Path, config: &Path, receipt: &Path) -> JsonValue 
             ("status", util::s(status)),
             ("file", util::s(file)),
             ("event", util::s(EVENT)),
+            ("mode", util::s(super::mode())),
             ("trust", util::s("unchanged")),
             (
                 "next_step",
-                util::s("Review sky-info-hook in Codex /hooks or invoke $sky-info manually."),
+                util::s(
+                    "Review sky-info-hook in Codex /hooks for routing or invoke $sky manually.",
+                ),
             ),
         ]),
         Err(error) => {

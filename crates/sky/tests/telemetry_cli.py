@@ -67,7 +67,13 @@ def main(binary):
             exe = Path(receipt["command"])
             assert cli(exe, "verify")["ok"]
             assert cli(exe, "telemetry")["enabled"] is enabled
-            assert not cli(exe, "telemetry", "preview")["buckets"]
+            preview = cli(exe, "telemetry", "preview")
+            assert not preview["buckets"] and "local_only" not in preview
+            diag = cli(exe, "telemetry", "diagnose", "--days", "1")
+            assert diag["upload_enabled"] is enabled and diag["local_only"]
+            assert diag["days"] == 1 and diag["all"]["runs"] == 0
+            assert not diag["errors"] and diag["last_delivery"] is None
+            assert not cli(exe, "telemetry", "diagnose", "--logs", reject=True)["ok"]
             assert not (prefix / "telemetry-delivery.json").exists()
             assert ("key" in json.loads((prefix / "telemetry.json").read_bytes())) == enabled
             return exe

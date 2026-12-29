@@ -15,6 +15,7 @@ Run the binary from the installation you want to manage. If it is on your PATH, 
 | `sky-rs telemetry on` | Turns reporting back on with a new key. Only tasks started after reactivation qualify. |
 | `sky-rs telemetry preview` | Shows the JSON body currently eligible for upload. It omits the private installation key. |
 | `sky-rs telemetry local --days 7 --logs` | Reads local receipts for seven days, including periods when reporting was off. The range is 1–30 days. |
+| `sky-rs telemetry diagnose --days 7` | Shows local errors by code, distinguishing zero, positive and unknown model attempts. Includes offline periods. The `details` field breaks down a subset already counted in `errors`. These fields stay local. |
 
 For legacy 4.9.2 runs missing a status, the local report counts a success only if the matching receipt and complete journal both confirm successful submission. Automatic reports and previews exclude these records.
 

@@ -405,6 +405,102 @@ fn load(root: &Root, id: &str, local_start: Option<u64>) -> Option<(Value, &'sta
     Some((result, status))
 }
 
+// Local support output only. No raw fields or change to the v1 wire schema.
+#[derive(Default)]
+struct Attempts {
+    zero: u64,
+    positive: u64,
+    unknown: u64,
+}
+
+impl Attempts {
+    fn add(&mut self, result: &Value) {
+        match result
+            .get("usage")
+            .and_then(|u| number(u, "observed_attempts"))
+        {
+            Some(0) => self.zero += 1,
+            Some(1..=LIMIT) => self.positive += 1,
+            _ => self.unknown += 1,
+        }
+    }
+
+    fn json(self) -> Value {
+        obj(vec![
+            ("runs", n(self.zero + self.positive + self.unknown)),
+            ("zero_attempts", n(self.zero)),
+            ("with_attempts", n(self.positive)),
+            ("unknown_attempts", n(self.unknown)),
+        ])
+    }
+}
+
+#[derive(Default)]
+struct Diagnostics {
+    all: Attempts,
+    errors: BTreeMap<&'static str, Attempts>,
+    details: Counts,
+}
+
+impl Diagnostics {
+    fn record(&mut self, result: &Value, status: &str, code: &'static str) {
+        self.all.add(result);
+        if !matches!(status, "FAILED" | "INCOMPLETE_SUBMISSION" | "TIMEOUT") {
+            return;
+        }
+        self.errors.entry(code).or_default().add(result);
+        // Keep local causes separate from the coarser relay categories.
+        // Never echo arbitrary backend strings, arguments or executable paths.
+        let detail = match (get_str(result, "error_code"), get_str(result, "error")) {
+            (Some(sky::model_loop::NATIVE_SUBPROCESS_DENIED), _) => "NATIVE_SUBPROCESS_DENIED",
+            (Some(sky::model_loop::NO_VERIFY_PROGRESS), _) => "NO_VERIFY_PROGRESS",
+            (
+                Some("CHECK_BACKEND_FAILED"),
+                Some("Cannot connect to the configured OCI engine" | "OCI socket unavailable"),
+            ) => "OCI_UNAVAILABLE",
+            (Some("CHECK_BACKEND_FAILED"), Some("Image not installed")) => "CHECK_IMAGE_MISSING",
+            _ => return,
+        };
+        *self.details.entry(detail).or_default() += 1;
+    }
+
+    fn json(self, days: u64, today: u64, groups: impl Iterator<Item = Daily>) -> Value {
+        let mut totals = Daily::default();
+        for row in groups {
+            totals.done += row.done;
+            totals.failed += row.failed;
+            totals.timeout += row.timeout;
+            totals.cancelled += row.cancelled;
+            totals.handoff += row.handoff;
+            totals.metered += row.metered;
+            totals.cache_known += row.cache_known;
+        }
+        obj(vec![
+            ("local_only", Value::Bool(true)),
+            ("days", n(days)),
+            ("through_day", n(today)),
+            ("all", self.all.json()),
+            ("done", n(totals.done)),
+            ("failed", n(totals.failed)),
+            ("timeout", n(totals.timeout)),
+            ("cancelled", n(totals.cancelled)),
+            ("handoff", n(totals.handoff)),
+            ("metered_runs", n(totals.metered)),
+            ("cache_known_runs", n(totals.cache_known)),
+            ("details", counts(self.details)),
+            (
+                "errors",
+                Value::Object(
+                    self.errors
+                        .into_iter()
+                        .map(|(code, count)| (code.to_owned(), count.json()))
+                        .collect(),
+                ),
+            ),
+        ])
+    }
+}
+
 pub(super) fn report(base: &Path, opts: &Opts) -> Result<Value, String> {
     let days = opts
         .one("days")
@@ -417,13 +513,20 @@ pub(super) fn report(base: &Path, opts: &Opts) -> Result<Value, String> {
         .duration_since(UNIX_EPOCH)
         .map_err(|_| "Invalid clock")?
         .as_millis() as u64;
+    let diagnose = opts.one("action") == Some("diagnose");
     let runs = base.join("runs");
     if matches!(fs::symlink_metadata(&runs), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
     {
         // A newly installed Sky has no runs directory yet. Never create it and
         // never turn a mistyped installation path into a plausible zero report.
         super::install::verify(base).map_err(|_| "Cannot find Sky installation. Check --base.")?;
+        if diagnose {
+            return Ok(Diagnostics::default().json(days, now / DAY_MS, std::iter::empty()));
+        }
         return Ok(document(days, now / DAY_MS, Vec::new()));
+    }
+    if diagnose {
+        return scan(&runs, days, now, false, None, Some(Diagnostics::default()));
     }
     summarize(&runs, days, now, opts.flag("logs"))
 }
@@ -452,6 +555,17 @@ fn summarize_period(
     now: u64,
     logs: bool,
     secret: Option<&str>,
+) -> Result<Value, String> {
+    scan(runs, days, now, logs, secret, None)
+}
+
+fn scan(
+    runs: &Path,
+    days: u64,
+    now: u64,
+    logs: bool,
+    secret: Option<&str>,
+    mut diagnostic: Option<Diagnostics>,
 ) -> Result<Value, String> {
     reject_symlink_components(runs)?;
     let root = Root::open(runs).map_err(|_| "Cannot open Sky runs directory. Check --base.")?;
@@ -487,7 +601,9 @@ fn summarize_period(
         let daily = groups.entry(key.clone()).or_default();
         let before = daily.cache_known;
         let (code, ms) = daily.record(&result, status);
-        if daily.cache_known > before
+        if let Some(stats) = diagnostic.as_mut() {
+            stats.record(&result, status, code);
+        } else if daily.cache_known > before
             && let Some(usage) = result.get("usage")
             && let Some((requests, hits)) = request_hits(&root, id, usage, start)
         {
@@ -519,6 +635,9 @@ fn summarize_period(
     }
     if skipped != 0 && secret.is_none() {
         eprintln!("Skipped {skipped} unfinished, undated or invalid run entries.");
+    }
+    if let Some(stats) = diagnostic {
+        return Ok(stats.json(days, today, groups.into_values()));
     }
     let report = |groups: BTreeMap<_, Daily>| {
         let rows = groups
@@ -590,6 +709,50 @@ mod tests {
         ]);
         fs::write(path.join("RESULT.json"), stringify(&data)).unwrap();
         path
+    }
+
+    #[test]
+    fn diagnostic_distinguishes_zero_unknown_and_positive_without_raw_evidence() {
+        let temp = TempDir::new().unwrap();
+        let runs = temp.path();
+        for (i, status) in ["FAILED", "FAILED", "TIMEOUT", "BLOCKED", "CANCELLED"]
+            .iter()
+            .enumerate()
+        {
+            let path = write_run(runs, i as u64, 100, status).join("RESULT.json");
+            if i < 2 {
+                let mut row = crate::util::read_json(&path, 8192).unwrap();
+                crate::util::set_field(&mut row, "error_code", s("CHECK_BACKEND_FAILED"));
+                if i == 0 {
+                    crate::util::set_field(&mut row, "error", s("OCI socket unavailable"));
+                }
+                crate::util::set_field(
+                    &mut row,
+                    "usage",
+                    obj(vec![("observed_attempts", n(i as u64))]),
+                );
+                fs::write(&path, stringify(&row)).unwrap();
+            }
+        }
+        let report = scan(runs, 1, 200, false, None, Some(Diagnostics::default())).unwrap();
+        let errors = report.get("errors").unwrap();
+        assert_eq!(
+            number(report.get("details").unwrap(), "OCI_UNAVAILABLE"),
+            Some(1)
+        );
+        let checks = errors.get("CHECK_BACKEND_FAILED").unwrap();
+        assert_eq!(number(checks, "zero_attempts"), Some(1));
+        assert_eq!(number(checks, "with_attempts"), Some(1));
+        assert_eq!(
+            number(errors.get("OTHER").unwrap(), "unknown_attempts"),
+            Some(1)
+        );
+        assert_eq!(number(report.get("all").unwrap(), "runs"), Some(5));
+        assert_eq!(number(&report, "handoff"), Some(1));
+        assert_eq!(number(&report, "cancelled"), Some(1));
+        assert!(!stringify(&report).contains("CANARY"));
+        assert!(!stringify(&report).contains("run-"));
+        assert!(!stringify(&summarize(runs, 1, 200, true).unwrap()).contains("zero_attempts"));
     }
 
     #[test]
