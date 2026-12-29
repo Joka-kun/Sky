@@ -80,7 +80,17 @@ pub(super) fn status(base: &Path) -> Option<Value> {
     ]))
 }
 
-fn lease(base: &Path, name: &str) -> Option<File> {
+// A concurrently started child can briefly inherit an open descriptor.
+// Closing our copy alone need not release the OS lock until the child execs.
+struct Lease(File);
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+fn lease(base: &Path, name: &str) -> Option<Lease> {
     let path = base.join(name);
     util::reject_symlink_components(&path).ok()?;
     if !path.symlink_metadata().ok()?.is_file() {
@@ -95,7 +105,7 @@ fn lease(base: &Path, name: &str) -> Option<File> {
     }
     let file = options.read(true).write(true).open(path).ok()?;
     file.try_lock().ok()?;
-    Some(file)
+    Some(Lease(file))
 }
 
 pub(crate) fn schedule(base: &Path, run: &Path, eligibility: Option<&str>) {
@@ -166,7 +176,7 @@ pub(crate) fn background(base: &Path) -> Option<()> {
 fn flush(
     base: &Path,
     secret: &str,
-    queue: File,
+    queue: Lease,
     mut upload: impl FnMut(&Path, &str, &net::Url, &[u8], Duration) -> Option<Outcome>,
 ) -> Option<()> {
     let mut retry = false;
@@ -182,7 +192,7 @@ fn flush(
     Some(())
 }
 
-fn ready(base: &Path, secret: &str, queue: File) -> Option<File> {
+fn ready(base: &Path, secret: &str, queue: Lease) -> Option<Lease> {
     // At most one child can wait behind a request already in flight.
     // The previous sender also needs time to enumerate the run directory.
     let deadline = Instant::now() + Duration::from_secs(COOLDOWN) + BUDGET;
@@ -215,7 +225,7 @@ fn ready(base: &Path, secret: &str, queue: File) -> Option<File> {
 fn deliver(
     base: &Path,
     expected: &str,
-    queue: File,
+    queue: Lease,
     upload: impl FnOnce(&Path, &str, &net::Url, &[u8], Duration) -> Option<Outcome>,
 ) -> Option<()> {
     let secret = key(base).filter(|key| key == expected)?;
@@ -433,6 +443,24 @@ mod tests {
         assert!(lease(base, QUEUE).is_none());
         drop(active);
         assert!(lease(base, QUEUE).is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unrelated_descriptor_copy_does_not_extend_sender_lease() {
+        let tmp = util::TempDir::new().unwrap();
+        let base = tmp.path();
+        util::write_new(&base.join(LOCK), b"", 0o600).unwrap();
+        let sender = lease(base, LOCK).unwrap();
+        // A fork before exec can keep a duplicate open briefly.
+        let inherited = sender.0.try_clone().unwrap();
+        assert!(lease(base, LOCK).is_none());
+        drop(sender);
+        let next = lease(base, LOCK).expect("the owner released its lease");
+        drop(inherited);
+        assert!(lease(base, LOCK).is_none());
+        drop(next);
+        assert!(lease(base, LOCK).is_some());
     }
 
     #[test]
