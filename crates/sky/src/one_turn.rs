@@ -175,11 +175,7 @@ pub(crate) fn run_with_notices(
         messages.clone()
     };
     if client.economy().lazy_tools {
-        tools_arg = crate::model_economy::tools(
-            &tools_arg,
-            messages,
-            crate::model_loop::broad_implementation(draft),
-        );
+        tools_arg = crate::model_economy::tools(&tools_arg, messages);
     } else {
         crate::model_economy::order_eager_tools(&mut tools_arg);
     }

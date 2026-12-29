@@ -52,7 +52,7 @@ fn multi_file_implementation(draft: &crate::sealed::Draft) -> bool {
         })
 }
 
-pub(crate) fn broad_implementation(draft: &crate::sealed::Draft) -> bool {
+pub(super) fn broad_implementation(draft: &crate::sealed::Draft) -> bool {
     draft.inputs.len() >= 12 && multi_file_implementation(draft) && table_task(draft).is_none()
 }
 
