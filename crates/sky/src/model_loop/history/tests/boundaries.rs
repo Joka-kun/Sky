@@ -376,3 +376,62 @@ fn large_overflows_keep_early_reads_and_their_folded_notice_on_the_wire() {
     }
     assert!(resets > 0);
 }
+
+#[test]
+fn smaller_middle_reserve_keeps_the_longest_prefix_and_recent_pages() {
+    const BUDGET: usize = 120_000;
+    let cancel = AtomicBool::new(false);
+    let mut history = initial_history();
+    let mut notices = BudgetNotices::default();
+    let mut reads = make_read_batch_turn(0, 0, 0, 0);
+    for i in 0..12 {
+        let (call, result) = make_read_call(
+            i,
+            &format!("old-{i}"),
+            "file.rs",
+            i + 1,
+            &"1".repeat(64),
+            &"x".repeat(5000),
+        );
+        reads.tool_calls.push(call);
+        reads.tool_results.push(result);
+    }
+    let commit =
+        |history: &mut JsonValue, notices: &mut BudgetNotices, turn: &one_turn::Outcome| {
+            commit_validated_tool_turn(
+                notices,
+                history,
+                turn,
+                &[],
+                BUDGET,
+                Deadline::Unlimited,
+                &cancel,
+            )
+            .unwrap();
+            assert_cache_matches_history(notices, history);
+        };
+    commit(&mut history, &mut notices, &reads);
+    let before = history.as_array().unwrap().clone();
+    let mut next = make_read_batch_turn(20, 1, 1, 0);
+    next.content = Some(String::new());
+    let base = history_pair_len(&history, &next, &[], BUDGET).unwrap();
+    // Five middle pages cannot save 25k. Four suffice for the smaller
+    // reserve (16k), leaving the first four and last four pages intact.
+    next.content = Some("y".repeat(BUDGET + 1000 - base));
+    commit(&mut history, &mut notices, &next);
+    let after = history.as_array().unwrap();
+    let first = before.len() - 12;
+    assert_eq!(&after[..first + 4], &before[..first + 4]);
+    assert_eq!(&after[first + 8..before.len()], &before[first + 8..]);
+    for msg in &after[first + 4..first + 8] {
+        assert!(
+            msg.get("content")
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .contains(COMPACTED_READ_PREFIX)
+        );
+    }
+    let len = canonical_json_len(&history, 0, BUDGET).unwrap();
+    assert!(len <= BUDGET - BUDGET / 8 && len > BUDGET - BUDGET / 5);
+}

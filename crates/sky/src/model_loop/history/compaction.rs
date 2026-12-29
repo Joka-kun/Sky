@@ -52,6 +52,8 @@ pub(super) fn compact_older_read_history(
     if budget >= 96_000 {
         for (strategy, extra) in [
             (Eviction::Middle, (budget / 5).min(40_000)),
+            // Try the smaller reserve before dropping the cached prefix.
+            (Eviction::Middle, (budget / 8).min(24_000)),
             (Eviction::OldestHalf, (budget / 8).min(24_000)),
         ] {
             if let Some(len) = try_compact(
@@ -146,8 +148,8 @@ fn try_compact(
         }
     }
 
-    // 2. Ensure the read/reference index is hydrated, then stage compactions in
-    // ascending message-index order with O(1) exact canonical byte deltas.
+    // 2. Hydrate the read/reference index, then stage compactions with
+    // O(1) exact canonical byte deltas per message.
     {
         let cache = notices.cache.as_mut()?;
         cache.ensure_reads_hydrated(committed);
@@ -169,7 +171,7 @@ fn try_compact(
 
     let candidates = &cache.compactable_reads;
     let n = candidates.len();
-    let range = match strategy {
+    let mut range = match strategy {
         Eviction::Required => 0..n,
         _ if n < 8 => return None,
         Eviction::OldestHalf => 0..n / 2,
@@ -191,7 +193,14 @@ fn try_compact(
             start..n - n.div_ceil(3)
         }
     };
-    for pos in range {
+    // Within the middle window work backwards from the protected recent
+    // reads. Stop as soon as the turn fits to keep the longest prior prefix.
+    let middle = strategy == Eviction::Middle;
+    while let Some(pos) = if middle {
+        range.next_back()
+    } else {
+        range.next()
+    } {
         let entry = &candidates[pos];
         if protected_ids.contains(&entry.call_id) {
             continue;
@@ -275,8 +284,12 @@ fn try_compact(
             }
 
             if let Some(cache_mut) = &mut notices.cache {
-                // Remove compacted entries in reverse positional order.
-                for pos in compacted_positions.into_iter().rev() {
+                // Remove highest indices first. Middle already visits them
+                // in descending order, even when protected reads were skipped.
+                if !middle {
+                    compacted_positions.reverse();
+                }
+                for pos in compacted_positions {
                     cache_mut.compactable_reads.remove(pos);
                 }
                 for msg_idx in compacted_msg_indices {
