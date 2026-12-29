@@ -161,8 +161,10 @@ impl ConfigFile {
                     ("prefill_references", JsonValue::Bool(false)),
                     ("lazy_tools", JsonValue::Bool(true)),
                     ("compact_inputs", JsonValue::Bool(true)),
+                    // Keep age-based history masking opt-in. Replacing an old tool
+                    // result breaks the cached prefix without freeing canonical space.
+                    // The loop still compacts history at the context budget.
                     ("brief", JsonValue::Bool(true)),
-                    ("history_keep_turns", n(6)),
                 ]),
             ),
         ]);
@@ -1340,6 +1342,20 @@ mod tests {
         let mut opts = Opts::default();
         opts.flags.insert("chatgpt".into());
         assert!(create_config(&opts).unwrap().chatgpt);
+    }
+
+    #[test]
+    fn generated_worker_preserves_prior_tool_results_until_compaction() {
+        let mut opts = Opts::default();
+        opts.values.insert("model".into(), vec!["m".into()]);
+        opts.values
+            .insert("base-url".into(), vec!["http://127.0.0.1:1/v1".into()]);
+        let config = create_config(&opts).unwrap();
+        for prefix_requested in [false, true] {
+            let worker = config.worker_json(prefix_requested);
+            let economy = worker.get("economy").unwrap();
+            assert!(economy.get("history_keep_turns").is_none());
+        }
     }
 
     #[test]
