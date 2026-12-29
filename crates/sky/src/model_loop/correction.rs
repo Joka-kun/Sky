@@ -146,10 +146,14 @@ impl Session<'_> {
             Err(error)
                 if error == CONTEXT_LIMIT
                     && is_output_limit
-                    && previous.content.as_deref().is_none_or(str::is_empty)
-                    && let Some(reasoning) = previous.reasoning_content.as_deref()
-                    && let std::borrow::Cow::Owned(tail) = bounded_reasoning(reasoning, 1024) =>
+                    && previous.content.as_deref().is_none_or(str::is_empty) =>
             {
+                let Some(reasoning) = previous.reasoning_content.as_deref() else {
+                    return Err(error);
+                };
+                let std::borrow::Cow::Owned(tail) = bounded_reasoning(reasoning, 1024) else {
+                    return Err(error);
+                };
                 let partial = JsonValue::Object(vec![
                     ("role".into(), JsonValue::String("assistant".into())),
                     ("content".into(), JsonValue::Null),
