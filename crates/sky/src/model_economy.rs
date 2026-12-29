@@ -527,7 +527,10 @@ pub(crate) fn order_eager_tools(schema: &mut J) {
     }
 }
 
-pub(crate) fn tools(schema: &J, messages: &J) -> J {
+// On broad implementation tasks a late schema change discards the cached
+// conversation. Keep search in the initial catalog, but only when the
+// caller supplied it. All other optional tools still require discovery.
+pub(crate) fn tools(schema: &J, messages: &J, include_search: bool) -> J {
     let Some(all) = schema.as_array() else {
         return schema.clone();
     };
@@ -538,10 +541,12 @@ pub(crate) fn tools(schema: &J, messages: &J) -> J {
         "code_browser",
         "code_computer",
     ];
+    let deferred =
+        |name: &&str| optional.contains(name) && !(include_search && *name == "code_search");
     let available: Vec<String> = all
         .iter()
         .filter_map(schema_name)
-        .filter(|name| optional.contains(name))
+        .filter(deferred)
         .map(str::to_string)
         .collect();
     let mut active = Vec::new();
@@ -606,7 +611,7 @@ pub(crate) fn tools(schema: &J, messages: &J) -> J {
     }
     let mut selected: Vec<J> = all
         .iter()
-        .filter(|tool| !schema_name(tool).is_some_and(|name| optional.contains(&name)))
+        .filter(|tool| !schema_name(tool).is_some_and(|name| deferred(&name)))
         .cloned()
         .collect();
     if !available.is_empty() {
@@ -893,10 +898,45 @@ mod tests {
     }
 
     #[test]
+    fn preselected_search_keeps_the_schema_stable_without_creating_grants() {
+        let mut schema = crate::one_turn::tool_schema();
+        let mut history = prefix();
+        let initial = tools(&schema, &history, true);
+        let names_before = names(&initial);
+        assert!(names_before.iter().any(|name| name == "code_search"));
+        assert!(!names_before.iter().any(|name| name == "code_compute"));
+        let args = parse(r#"{"names":["code_search"]}"#);
+        let receipt = load("load1", &args, &catalog_names(false, false, false));
+        append(&mut history, "load1", "code_tools", args, receipt);
+        assert_eq!(initial, tools(&schema, &history, true));
+        let more = parse(r#"{"names":["code_search","code_compute"]}"#);
+        let receipt = load("load2", &more, &catalog_names(false, false, false));
+        append(&mut history, "load2", "code_tools", more, receipt);
+        let later = tools(&schema, &history, true);
+        assert!(
+            later
+                .as_array()
+                .unwrap()
+                .starts_with(initial.as_array().unwrap())
+        );
+        assert_eq!(names(&later).len(), names_before.len() + 1);
+        assert_eq!(names(&later).last().unwrap(), "code_compute");
+        let J::Array(items) = &mut schema else {
+            panic!()
+        };
+        items.retain(|t| schema_name(t) != Some("code_search"));
+        assert!(
+            !names(&tools(&schema, &history, true))
+                .iter()
+                .any(|name| name == "code_search")
+        );
+    }
+
+    #[test]
     fn discovery_loads_only_successful_available_tools_and_validates_receipts() {
         let schema = crate::one_turn::tool_schema();
         let mut history = prefix();
-        let before = tools(&schema, &history);
+        let before = tools(&schema, &history, false);
         assert!(names(&before).contains(&"code_tools".into()));
         assert!(!names(&before).contains(&"code_search".into()));
         let args = parse(r#"{"names":["code_search"]}"#);
@@ -910,7 +950,7 @@ mod tests {
         assert!(crate::model_tool_result::validate(&call, &receipt, &[], 192000).is_ok());
         append(&mut history, "load1", "code_tools", args, receipt);
         assert!(crate::model_tool_result::validate_public_history(&history, &[], 192000).is_ok());
-        let after = tools(&schema, &history);
+        let after = tools(&schema, &history, false);
         assert!(
             after
                 .as_array()
@@ -921,7 +961,7 @@ mod tests {
         let more = parse(r#"{"names":["code_compute","code_search"]}"#);
         let receipt = load("load2", &more, &catalog_names(false, false, false));
         append(&mut history, "load2", "code_tools", more, receipt);
-        let again = tools(&schema, &history);
+        let again = tools(&schema, &history, false);
         assert!(
             again
                 .as_array()
@@ -930,7 +970,7 @@ mod tests {
         );
         assert_eq!(names(&again).len(), names(&after).len() + 1);
         assert_eq!(names(&again).last().unwrap(), "code_compute");
-        assert!(!names(&tools(&schema, &history)).contains(&"code_browser".into()));
+        assert!(!names(&tools(&schema, &history, false)).contains(&"code_browser".into()));
         for bad in [
             r#"{"names":["code_browser"]}"#,
             r#"{"names":["code_search","code_search"]}"#,

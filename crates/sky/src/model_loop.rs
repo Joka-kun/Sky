@@ -47,6 +47,7 @@ mod recovery;
 mod resume;
 mod verification;
 
+pub(crate) use briefing::broad_implementation;
 use briefing::compile_briefing_messages;
 use completion::*;
 pub(crate) use history::REPEATED_READ_PREFIX;
