@@ -21,8 +21,8 @@ finally:
     if sys.path[0] == _trusted_sibling:
         del sys.path[0]
 
-FIXED_DEPLOYMENT = r'C:\Users\tim11\source\repos\Sky-Windows-v351-native\research\candidate-cleanup-v354-r1\sky_oci_command.py'
-FIXED_PYTHON = r'C:\Users\tim11\AppData\Local\Programs\Python\Python313\python.exe'
+FIXED_DEPLOYMENT = r'C:\SkyStudy\v355\runtime\sky_oci_command.py'
+FIXED_PYTHON = r'C:\Program Files\Python313\python.exe'
 FIELDS = frozenset(('exit_code', 'timed_out', 'wall_seconds', 'stdout', 'stderr', 'output_truncated'))
 
 

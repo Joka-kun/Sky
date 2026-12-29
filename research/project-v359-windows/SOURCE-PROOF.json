@@ -19,7 +19,7 @@
   "new_model_calls": 0,
   "new_remote_mutations": 0,
   "platform": "windows",
-  "publication_scope": "source_snapshot_only",
+  "publication_scope": "source_snapshot_with_anonymized_deployment_paths",
   "research_results_included": false,
   "schema": 1,
   "snapshot": "sky-diverse-v359",
@@ -168,5 +168,13 @@
     "research/v348-oci-support/sky_oci_command.py": "9abcd726f1900b8de12e6c2a7247a43e4eea74a7ec3774057bc4ac20b52c933b"
   },
   "source_manifest_digest": "6d2659db796dce46ca8dd5ee8aadee56b0b3ae5634c4470d8c5b526b6005dea6",
-  "tasks_or_private_graders_included": false
+  "tasks_or_private_graders_included": false,
+  "published_helper_manifest": {
+    "general_project.py": "ceff3a9d1cd37f834b11231d76e3e6958af21e169240d22f5125be1244d2911a",
+    "oci_environment.py": "f4048596bfccb1f8043f44b39043d79545453d4d3bccae005e657132a25a89e6",
+    "profile.json": "c1713fbee54ace42487a757abcf4d33fd1c777bd6b020bdbe5b178fc2471e0ff",
+    "remote_runner.py": "6a57782373aca31a9bc33e1b78e4c57134b5dcfec0063e7a6010c14832c88c4f",
+    "sky_oci_command.py": "7527cf687302ad4ab46fef290015b5fdf4d24d71b01016193485db6de80831e8",
+    "stdio_bridge.py": "129759e6591b0fb92d66d12385b42d0874d073aa6eb987aaac6628925eaff9cd"
+  }
 }

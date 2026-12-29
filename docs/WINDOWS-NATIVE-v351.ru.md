@@ -24,8 +24,8 @@ attribute. Исполняемые Unix modes не поддерживаются.
 Аварийное завершение процесса может повредить только private workspace;
 crash-atomic POSIX rename не заявляется.
 
-Fixed helper:
-`C:\Users\tim11\source\repos\Sky-Windows-v351-native\runtime\sky_oci_command.py`.
+Путь к helper в исходной сборке фиксирован. Пример размещения без данных оператора —
+`C:\SkyStudy\v351\runtime\sky_oci_command.py`.
 Fixed interpreter: установленный Python313 `python.exe`, флаги `-I -B`.
 Модель не выбирает host executable, helper, Docker endpoint или конфигурацию.
 JSON protocol и вывод ограничены; отмена передаётся marker в owned scratch;

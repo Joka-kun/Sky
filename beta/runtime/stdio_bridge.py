@@ -26,7 +26,7 @@ MAX_CHUNK = 8192
 MAX_LINE = 8 * 1024 * 1024
 MAX_REQUESTS = 32
 SAFE_HEADERS = {"content-type", "x-request-id", "x-omniroute-request-id"}
-FIXED_BASE = 'C:\\Users\\tim11\\source\\repos\\Sky-Windows-v351-native\\research\\sky-diverse-v359\\runtime'
+FIXED_BASE = 'C:\\SkyStudy\\v359\\runtime'
 THREADED_STDIO = os.name == "nt"
 
 

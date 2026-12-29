@@ -2,3 +2,8 @@ site/research/downloads/*.pdf binary
 
 # The native core validates the packaged runtime against byte-for-byte SHA-256 pins.
 /beta/runtime/*.py text eol=lf
+
+# Preserve the byte hashes of published study helpers on every OS.
+/research/project-v359-*/*.py text eol=lf
+/research/project-v359-*/profile.json text eol=lf
+/research/v348-oci-support/*.py text eol=lf
