@@ -62,6 +62,7 @@ pub(super) fn refine_missing_tool_hint(result: &mut JsonValue, engine: Engine) {
         Some("cargo" | "rustc" | "rustfmt") => "the Rust toolchain",
         Some("go" | "gofmt") => "the Go toolchain",
         Some("python" | "python3") => "Python",
+        Some("cc" | "gcc" | "clang" | "c++" | "g++" | "clang++") => "the C/C++ compiler toolchain",
         _ => return,
     };
     let mut hint = format!(
@@ -267,6 +268,12 @@ mod missing_tool_hint_tests {
             ("gofmt", "Go toolchain"),
             ("python", "Python"),
             ("python3", "Python"),
+            ("cc", "C/C++ compiler toolchain"),
+            ("gcc", "C/C++ compiler toolchain"),
+            ("clang", "C/C++ compiler toolchain"),
+            ("c++", "C/C++ compiler toolchain"),
+            ("g++", "C/C++ compiler toolchain"),
+            ("clang++", "C/C++ compiler toolchain"),
         ] {
             for engine in [
                 Engine::Docker,

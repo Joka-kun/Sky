@@ -21,6 +21,20 @@ use std::sync::atomic::AtomicBool;
 /// Default per-command ceiling for the probe container.
 const PROBE_TIMEOUT_SECONDS: u64 = 30;
 
+fn success_hint() -> &'static str {
+    "The image provides every declared check executable. Only top-level executables are resolved. For a compiler invoked by tests, add a separate --check 'c++ --version' probe."
+}
+
+fn missing_tool_hint(tool: &str) -> String {
+    if tool == "rg" {
+        "Add ripgrep to the check image. For simple searches, verify that grep is installed and provides equivalent coverage before changing the check.".to_owned()
+    } else {
+        format!(
+            "Add '{tool}' to the check image, keep the required checks unchanged, and rerun verify-image with the original --check commands."
+        )
+    }
+}
+
 /// Builds policy rows from operator-supplied command strings.
 fn rows_from_commands(commands: &[String]) -> Result<Vec<PolicyRow>, String> {
     if commands.is_empty() {
@@ -176,7 +190,7 @@ fn verify_inner(
             util::set_field(
                 &mut report,
                 "next_step",
-                JsonValue::String("The image provides every declared check executable.".into()),
+                JsonValue::String(success_hint().into()),
             );
             super::print_json(&report);
             Ok(0)
@@ -207,13 +221,7 @@ fn verify_inner(
                         .collect(),
                 ),
             );
-            let hint = if tool == "rg" {
-                "Add ripgrep to the check image. For simple searches, verify that grep is installed and provides equivalent coverage before changing the check.".to_owned()
-            } else {
-                format!(
-                    "Add '{tool}' to the check image (see images/Dockerfile.*) or choose a command the image provides, then rerun verify-image."
-                )
-            };
+            let hint = missing_tool_hint(&tool);
             util::set_field(&mut report, "next_step", JsonValue::String(hint));
             super::print_json(&report);
             Ok(1)
@@ -236,6 +244,22 @@ mod tests {
         ] {
             assert!(rows_from_commands(&[invalid.into()]).is_err());
         }
+    }
+
+    #[test]
+    fn operator_hints_preserve_checks_and_explain_probe_scope() {
+        let generic = missing_tool_hint("cmake");
+        assert!(generic.contains("keep the required checks unchanged"));
+        assert!(generic.contains("rerun verify-image"));
+        assert!(!generic.contains("images/Dockerfile"));
+
+        let rg = missing_tool_hint("rg");
+        assert!(rg.contains("Add ripgrep"));
+        assert!(rg.contains("before changing the check"));
+
+        let success = success_hint();
+        assert!(success.contains("Only top-level executables are resolved"));
+        assert!(success.contains("separate --check 'c++ --version' probe"));
     }
 
     #[test]
