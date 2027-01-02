@@ -24,6 +24,109 @@ pub(super) fn print_result(result: &JsonValue, stdio: bool) -> std::io::Result<(
 
 #[cfg(test)]
 #[test]
+fn verified_check_rows_surface_advisory_unittest_summaries() {
+    fn row(output: &str, passed: bool, truncated: bool) -> JsonValue {
+        let command = obj(vec![
+            ("stdout", s(output)),
+            ("stderr", s("")),
+            ("output_truncated", JsonValue::Bool(truncated)),
+        ]);
+        verified_check_row(&obj(vec![
+            ("id", s("acceptance")),
+            ("passed", JsonValue::Bool(passed)),
+            ("command", command),
+        ]))
+    }
+
+    for (text, warning, run, skipped) in [
+        ("Ran 0 tests in 0.000s\n\nOK\n", "unittest_no_tests", 0, 0),
+        (
+            "Ran 0 tests in 0s\n\nNO TESTS RAN\n",
+            "unittest_no_tests",
+            0,
+            0,
+        ),
+        (
+            "Ran 1 test in 0.001s\r\n\r\nOK (skipped=1)\r\n",
+            "unittest_all_skipped",
+            1,
+            1,
+        ),
+        (
+            "Ran 3 tests in 0.021s\n\nOK (skipped=1)\n",
+            "unittest_some_skipped",
+            3,
+            1,
+        ),
+    ] {
+        let value = row(text, true, false);
+        assert_eq!(util::get_str(&value, "warning"), Some(warning));
+        assert_eq!(value.get("tests_run"), Some(&n(run)));
+        assert_eq!(value.get("tests_skipped"), Some(&n(skipped)));
+        assert_eq!(util::get_str(&value, "id"), Some("acceptance"));
+        assert_eq!(value.get("passed"), Some(&JsonValue::Bool(true)));
+    }
+
+    let normal = row("Ran 2 tests in 0.002s\n\nOK\n", true, false);
+    assert_eq!(
+        normal,
+        obj(vec![
+            ("id", s("acceptance")),
+            ("passed", JsonValue::Bool(true))
+        ])
+    );
+    for (text, passed, truncated) in [
+        (
+            "misleading Ran 1 test in 0s\n\nOK (skipped=1)\n",
+            true,
+            false,
+        ),
+        ("Ran +1 test in 0s\n\nOK (skipped=1)\n", true, false),
+        ("Ran 1 test in 0. s\n\nOK (skipped=1)\n", true, false),
+        ("Ran 1 test in .1s\n\nOK (skipped=1)\n", true, false),
+        ("Ran 1 test in 1..0s\n\nOK (skipped=1)\n", true, false),
+        ("Ran 1 test in 0s\n\nOK (skipped=+1)\n", true, false),
+        ("Ran 1 test in 0s\n\nOK (skipped=1)\nnoise\n", true, false),
+        ("Ran 2 tests in 0s\n\nOK (skipped=3)\n", true, false),
+        ("Ran 1 tests in 0s\n\nOK (skipped=1)\n", true, false),
+        ("Ran 1 test in 0s\n\nOK (skipped=x)\n", true, false),
+        ("Ran 1 test in 0s\n\nOK (skipped=1)\n", true, true),
+        ("Ran 1 test in 0s\n\nOK (skipped=1)\n", false, false),
+    ] {
+        let value = row(text, passed, truncated);
+        assert_eq!(value.get("warning"), None);
+        assert_eq!(value.get("tests_run"), None);
+        assert_eq!(value.get("tests_skipped"), None);
+        assert_eq!(value.get("passed"), Some(&JsonValue::Bool(passed)));
+    }
+
+    let check = obj(vec![
+        ("id", s("acceptance")),
+        ("passed", JsonValue::Bool(true)),
+        (
+            "command",
+            obj(vec![
+                ("stdout", s("prior private placeholder omitted")),
+                ("stderr", s("Ran 0 tests in 0s\r\n\r\nNO TESTS RAN\r\n")),
+                ("output_truncated", JsonValue::Bool(false)),
+            ]),
+        ),
+    ]);
+    let value = verified_check_row(&check);
+    assert_eq!(util::get_str(&value, "warning"), Some("unittest_no_tests"));
+    assert_eq!(value.get("stdout"), None);
+    let missing_flag = obj(vec![
+        ("passed", JsonValue::Bool(true)),
+        (
+            "command",
+            obj(vec![("stderr", s("Ran 0 tests in 0s\n\nOK\n"))]),
+        ),
+    ]);
+    assert_eq!(verified_check_row(&missing_flag).get("warning"), None);
+}
+
+#[cfg(test)]
+#[test]
 fn terminal_output_handles_disconnected_readers_and_preserves_framing() {
     struct Closed;
     impl Write for Closed {
@@ -54,6 +157,87 @@ fn terminal_output_handles_disconnected_readers_and_preserves_framing() {
         let error = write_result(Closed, &result, framed).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
     }
+}
+
+fn unittest_summary(output: &str) -> Option<(u64, u64, &'static str)> {
+    let mut lines = output.lines().rev();
+    let summary = lines.next()?;
+    if !lines.next()?.is_empty() {
+        return None;
+    }
+    let ran = lines.next()?;
+    let rest = ran.strip_prefix("Ran ")?;
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return None;
+    }
+    let count = rest[..digits].parse::<u64>().ok()?;
+    let rest = rest[digits..].strip_prefix(' ')?;
+    let rest = if count == 1 {
+        rest.strip_prefix("test in ")?
+    } else {
+        rest.strip_prefix("tests in ")?
+    };
+    let duration = rest.strip_suffix('s')?;
+    let mut parts = duration.split('.');
+    let whole = parts.next()?;
+    let fraction = parts.next();
+    if whole.is_empty()
+        || !whole.bytes().all(|b| b.is_ascii_digit())
+        || fraction.is_some_and(|part| part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()))
+        || parts.next().is_some()
+    {
+        return None;
+    }
+    let skipped = if count == 0 && matches!(summary, "OK" | "NO TESTS RAN") {
+        0
+    } else {
+        let digits = summary.strip_prefix("OK (skipped=")?.strip_suffix(')')?;
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        digits.parse::<u64>().ok()?
+    };
+    if skipped > count {
+        return None;
+    }
+    let warning = if count == 0 {
+        "unittest_no_tests"
+    } else if skipped == count {
+        "unittest_all_skipped"
+    } else if skipped > 0 {
+        "unittest_some_skipped"
+    } else {
+        return None;
+    };
+    Some((count, skipped, warning))
+}
+
+fn verified_check_row(check: &JsonValue) -> JsonValue {
+    let mut row = obj(vec![
+        ("id", check.get("id").cloned().unwrap_or(JsonValue::Null)),
+        (
+            "passed",
+            check.get("passed").cloned().unwrap_or(JsonValue::Null),
+        ),
+    ]);
+    // Advisory only: command output is untrusted.
+    if check.get("passed") == Some(&JsonValue::Bool(true))
+        && check
+            .get("command")
+            .and_then(|command| command.get("output_truncated"))
+            == Some(&JsonValue::Bool(false))
+        && let Some(command) = check.get("command")
+        && let Some((tests_run, tests_skipped, warning)) = ["stderr", "stdout"]
+            .into_iter()
+            .filter_map(|stream| command.get(stream).and_then(JsonValue::as_str))
+            .find_map(unittest_summary)
+    {
+        util::set_field(&mut row, "warning", s(warning));
+        util::set_field(&mut row, "tests_run", n(tests_run));
+        util::set_field(&mut row, "tests_skipped", n(tests_skipped));
+    }
+    row
 }
 
 fn terminal_error_code(error: &str) -> Option<&str> {
@@ -477,15 +661,7 @@ impl Run<'_> {
                 .and_then(JsonValue::as_array)
                 .into_iter()
                 .flatten()
-                .map(|check| {
-                    obj(vec![
-                        ("id", check.get("id").cloned().unwrap_or(JsonValue::Null)),
-                        (
-                            "passed",
-                            check.get("passed").cloned().unwrap_or(JsonValue::Null),
-                        ),
-                    ])
-                })
+                .map(verified_check_row)
                 .collect();
             util::set_field(&mut result, "checks", JsonValue::Array(rows));
             util::set_field(&mut result, "checks_scope", s("verified_candidate"));
