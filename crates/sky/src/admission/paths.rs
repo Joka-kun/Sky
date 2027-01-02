@@ -92,16 +92,64 @@ pub fn validate_input(name: &str, allow_build: bool) -> Result<(), String> {
             || component == "."
             || component == ".."
             || component.trim_end_matches([' ', '.']) != component
-            || (excluded_component(component)
-                && !(allow_build
-                    && component.eq_ignore_ascii_case("build")
-                    && parts.peek().is_some()))
             || windows_reserved(component)
         {
             return Err(format!("Invalid portable relative path: {name}"));
         }
+        if excluded_component(component)
+            && !(allow_build && component.eq_ignore_ascii_case("build") && parts.peek().is_some())
+        {
+            return Err("Path contains a policy-excluded component".to_owned());
+        }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_input;
+
+    #[test]
+    fn hidden_directories_are_policy_excluded() {
+        assert_eq!(
+            validate_input("src/.hidden/file.rs", false),
+            Err("Path contains a policy-excluded component".to_owned())
+        );
+    }
+
+    #[test]
+    fn protected_names_are_policy_excluded() {
+        for path in ["private/data.txt", "src/.git-credentials"] {
+            assert_eq!(
+                validate_input(path, false),
+                Err("Path contains a policy-excluded component".to_owned()),
+                "expected policy exclusion for {path}"
+            );
+        }
+    }
+
+    #[test]
+    fn traversal_is_a_malformed_portable_path() {
+        assert_eq!(
+            validate_input("src/../secret.txt", false),
+            Err("Invalid portable relative path: src/../secret.txt".to_owned())
+        );
+    }
+
+    #[test]
+    fn allowed_public_dot_paths_remain_valid() {
+        for path in [
+            ".github/workflows/check.yml",
+            ".gitignore",
+            ".cargo/config.toml",
+        ] {
+            assert_eq!(
+                validate_input(path, false),
+                Ok(()),
+                "expected allowed path {path}"
+            );
+        }
+    }
 }
 
 pub fn is_media_file(name: &str) -> bool {
